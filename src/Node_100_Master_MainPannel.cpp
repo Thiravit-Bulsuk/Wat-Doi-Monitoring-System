@@ -102,6 +102,7 @@ struct MqttTextMessage {
 QueueHandle_t mqttMessageQueue = NULL;
 QueueHandle_t displayWakeQueue = NULL;
 
+
 // คิว log ที่จะส่งขึ้นเว็บแอป (ผลิตจากหลาย Task, MainTask เป็นผู้ส่ง)
 #define HISTORY_UPLOAD_INTERVAL_MS 60000
 #define HISTORY_LOG_BUFFER 30
@@ -241,7 +242,7 @@ vepuoxtGzi4CZ68zJpiq1UvSqTbFJjtbD4seiMHl
 #define RELAY_PIN_3 5
 #define RELAY_PIN_4 4
 
-#define RESET_BUTTON_PIN 1  // ย้ายจาก 47 มาขา 1 เนื่องจากขา 47 เสีย (ตอนนี้ใช้เพิ่มความสว่างจอชั่วคราวเท่านั้น reset notification ย้ายไปสั่งผ่าน MQTT อย่างเดียว)
+#define DISPLAY_BUTTON_PIN 1  // ย้ายจาก 47 มาขา 1 เนื่องจากขา 47 เสีย (ใช้เปิดความสว่างจอชั่วคราวเท่านั้น reset notification สั่งผ่าน MQTT)
 const uint8_t DISPLAY_BRIGHTNESS_IDLE = 6;     // ความสว่างขณะพัก ~10% (0-255)
 const uint8_t DISPLAY_BRIGHTNESS_ACTIVE = 255; // ความสว่างระหว่างแสดงข้อมูล ~100%
 const unsigned long DISPLAY_BOOST_DURATION_MS = 120000; // ระยะเวลาความสว่างสูงหลังกดปุ่ม (2 นาที)
@@ -850,8 +851,19 @@ void displayData(String tankName, String message) {
 // สำหรับสถาปัตยกรรม push-based เดิม ตอนนี้ pollNodeWithRetries()/pollAllNodes()/handleNodeRecovery()
 // ตรวจจับและแจ้งเตือนได้เร็วและแม่นยำกว่าอยู่แล้วในทุกรอบ poll จึงลบออกเพื่อไม่ให้ตรรกะทับซ้อน/ขัดแย้งกัน
 
+// รอช่วงเวลาแสดงผลของหน้าจอ แต่หยุดรอทันทีเมื่อมีคำขอปลุกจอรออยู่ในคิว
+void waitDisplayStep(TickType_t ticks) {
+    TickType_t end = xTaskGetTickCount() + ticks;
+    while ((int32_t)(end - xTaskGetTickCount()) > 0) {
+        uint8_t pending;
+        if (displayWakeQueue != NULL && xQueuePeek(displayWakeQueue, &pending, 0) == pdTRUE) {
+            return;
+        }
+        vTaskDelay(20 / portTICK_PERIOD_MS);
+    }
+}
+
 void DisplayTimerTask(void *pvParameters) {
-    TickType_t xLastWakeTime = xTaskGetTickCount();
     bool wasDisplaySessionActive = false;
 
     for (;;) {
@@ -863,6 +875,7 @@ void DisplayTimerTask(void *pvParameters) {
             displaySessionStartTime = millis();
             displayPageState = 0;
             displayNodeIndex = 0;
+            display.setBrightness(DISPLAY_BRIGHTNESS_ACTIVE);
         }
 
         if (displaySessionActive &&
@@ -882,15 +895,11 @@ void DisplayTimerTask(void *pvParameters) {
                 display.clear();
                 display.display();
             }
-            xLastWakeTime = xTaskGetTickCount();
             vTaskDelay(100 / portTICK_PERIOD_MS);
             continue;
         }
 
-        if (!wasDisplaySessionActive) {
-            display.setBrightness(DISPLAY_BRIGHTNESS_ACTIVE);
-            wasDisplaySessionActive = true;
-        }
+        wasDisplaySessionActive = true;
 
         int currentTotalDisplayItems = numNodes;
         if (!internetConnected) {
@@ -930,8 +939,8 @@ void DisplayTimerTask(void *pvParameters) {
         TickType_t delayTime = (displayPageState % 2 == 0) ? displayInterval : pauseInterval;
         displayPageState = (displayPageState + 1) % (currentTotalDisplayItems * 2); // วนรอบตามจำนวนรายการทั้งหมด (ข้อมูล + หน้าว่าง)
 
-        // delay แบบ vTaskDelayUntil เพื่อให้เวลา delay คงที่แม่นยำ
-        vTaskDelayUntil(&xLastWakeTime, delayTime);
+        // รอตามเวลาที่กำหนด แต่ตอบรับคำขอปลุกจอทันที
+        waitDisplayStep(delayTime);
     }
 }
 
@@ -1176,7 +1185,7 @@ void setup() {
     pinMode(RELAY_PIN_3, OUTPUT);
     pinMode(RELAY_PIN_4, OUTPUT);
 
-    pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);  // ตั้งค่าปุ่มรีเซ็ตเป็น INPUT_PULLUP
+    pinMode(DISPLAY_BUTTON_PIN, INPUT_PULLUP);  // ตั้งค่าปุ่มเปิดจอเป็น INPUT_PULLUP
     pinMode(35, OUTPUT);                      // LED สีขาวบนบอร์ด Heltec V3 (Visual Feedback)
 
     digitalWrite(RELAY_PIN_1, HIGH);
@@ -1232,12 +1241,12 @@ void setup() {
 // หน้าที่เดียวตอนนี้: เพิ่มความสว่างจอชั่วคราวเมื่อกด (reset notification ย้ายไปสั่งผ่าน MQTT เท่านั้น)
 void DisplayControlButtonTask(void *parameter) {
     for (;;) {
-        bool isPressed = (digitalRead(RESET_BUTTON_PIN) == LOW); // ทำงานร่วมกับ RC Filter 2k/4.7uF
+        bool isPressed = (digitalRead(DISPLAY_BUTTON_PIN) == LOW); // ทำงานร่วมกับ RC Filter 2k/4.7uF
 
         if (isPressed) {
             if (!buttonPressed) {
                 vTaskDelay(50 / portTICK_PERIOD_MS); // Software Debounce ซ้ำอีกชั้น
-                if (digitalRead(RESET_BUTTON_PIN) == LOW) {
+                if (digitalRead(DISPLAY_BUTTON_PIN) == LOW) {
                     buttonPressed = true;
                     Serial.println("DEBUG: Button Pressed - Showing display at full brightness for 2 minutes");
                     uint8_t wakeRequest = 1;

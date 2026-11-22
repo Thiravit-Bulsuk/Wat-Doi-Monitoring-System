@@ -126,7 +126,7 @@ graph TD
   * Relay 2 (PhraNon): GPIO `6`
   * Relay 3 (ThamYai): GPIO `5`
   * Relay 4 (RongPui): GPIO `4`
-* **Protected Reset Button:** GPIO `1` (พร้อมวงจร Hardware RC Filter 2kΩ / 4.7µF, กดค้าง 2 วินาทีเพื่อรีเซ็ต)
+* **Display Wake Button:** GPIO `1` (พร้อมวงจร Hardware RC Filter 2kΩ / 4.7µF, กดครั้งเดียวเพื่อเปิดจอสว่างนาน 2 นาที; ไม่ใช่ปุ่มรีเซ็ต)
 * **Status LED (Feedback):** GPIO `35` (White LED บนบอร์ด)
 * **OLED Display:** Built-in SSD1306 (SDA = GPIO `17`, SCL = GPIO `18`, RST = GPIO `21`)
 
@@ -236,8 +236,9 @@ pio run -e repeater_node_101 -t upload
 * **LINE ไม่แจ้งเตือน:**
   * ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตของ Master Node บนหน้าจอ OLED
   * ตรวจสอบอายุและสิทธิ์ของ LINE Access Token
-* **ปุ่มกด Reset บน Master ไม่ทำงาน:**
-  * ปุ่มต้อง **กดค้างอย่างน้อย 2 วินาที** (เพื่อป้องกัน Noise ทางไฟฟ้าจากสายยาว) ไฟ LED สีขาว (Pin 35) จะติดสว่างระหว่างกดเพื่อยืนยันการกดปุ่ม
+* **ปุ่มบน Master กดแล้วจอไม่ติด:**
+  * ตรวจสายไฟของจอ OLED ว่าไม่ขาดหรือแตะกัน และวัดแรงดันไฟเลี้ยงจอให้ได้ประมาณ 5V
+  * ปุ่มเปิดจอ (GPIO 1) ไม่ได้รีเซ็ตระบบ การรีเซ็ตต้องสั่งผ่าน MQTT หรือรอรีบูตอัตโนมัติ 12 ชั่วโมง
 
 ---
 
