@@ -253,7 +253,9 @@ WiFiMulti wifiMulti;
 
 #define AUTO_RESET_INTERVAL_MS 43200000 // 12 ชั่วโมงใน milliseconds (12 * 60 * 60 * 1000) เพื่อล้าง heap fragmentation สะสมเป็นระยะ
 
-static SSD1306Wire  display(0x3c, 500000, SDA_OLED, SCL_OLED, GEOMETRY_128_64, RST_OLED); // addr , freq , i2c group , resolution , rst
+#define OLED_I2C_ADDRESS 0x3c
+// ใช้ 100kHz แทน 500kHz (เกินสเปก SSD1306 ที่ 400kHz) เพื่อให้ทนสัญญาณรบกวนจากรีเลย์/สายไฟได้ดีขึ้น จอนี้อัปเดตช้าอยู่แล้วจึงไม่กระทบ
+static SSD1306Wire  display(OLED_I2C_ADDRESS, 100000, SDA_OLED, SCL_OLED, GEOMETRY_128_64, RST_OLED); // addr , freq , i2c group , resolution , rst
 
 const uint32_t Frequency = 923000000;           // frequency of transmissions
 const uint32_t Offset = 0;                      // offset frequency for calibration purposes
@@ -822,9 +824,8 @@ void resetNotification() {
     digitalWrite(RELAY_PIN_3, HIGH);
     digitalWrite(RELAY_PIN_4, HIGH);
     Serial.println("Notifications and relays reset.");
-
-    display.clear();
-    display.display();
+    // หมายเหตุ: ไม่แตะ display ที่นี่ เพราะฟังก์ชันนี้ถูกเรียกจาก MainTask (MQTT) ด้วย
+    // การส่งคำสั่ง I2C ไปจอพร้อมกับ DisplayTimerTask จะทำให้ลำดับคำสั่งของ OLED ปนกัน
 }
 
 void VextON(void) {
@@ -863,6 +864,49 @@ void waitDisplayStep(TickType_t ticks) {
     }
 }
 
+// ปลุกจอโดยรีเซ็ตและตั้งค่า OLED ใหม่ทั้งหมดทุกครั้ง (เรียกจาก DisplayTimerTask เท่านั้น)
+// ถ้าตัวควบคุมจอรีเซ็ตเองหรือบัส I2C ค้างระหว่างที่จอพักอยู่ (ไฟกระชากตอนรีเลย์ทำงาน, สายหลวม) ลำพัง setBrightness()
+// จะไม่เปิด charge pump กลับมา และ double buffer ของไลบรารีก็ไม่ส่งภาพซ้ำ จอจึงดับไปจนกว่าจะรีบูตบอร์ด
+void reinitDisplay() {
+    // อ่านสถานะจอก่อนรีเซ็ต เพื่อให้ Serial บอกได้ว่าจอหลุดการตั้งค่าไประหว่างพักจริงหรือไม่ (บิต 6 = 1 คือจอถูกปิดอยู่)
+    if (Wire.requestFrom((uint8_t)OLED_I2C_ADDRESS, (uint8_t)1) == 1) {
+        uint8_t status = Wire.read();
+        if (status & 0x40) {
+            Serial.printf("WARNING: OLED was OFF before wake (status 0x%02X) - controller lost its settings while idle\n", status);
+        }
+    } else {
+        Serial.println("WARNING: OLED did not answer on I2C before wake - bus stuck or OLED unpowered");
+    }
+
+    Wire.end();     // ปล่อยบัสก่อน ไม่งั้น Wire.begin() ใน init() จะไม่ตั้งค่า I2C ใหม่ให้
+    display.init(); // พัลส์ขา RST, เริ่ม I2C ใหม่, ส่งคำสั่งตั้งค่า และบังคับส่งภาพใหม่ทั้งจอ
+
+    Wire.beginTransmission(OLED_I2C_ADDRESS);
+    uint8_t i2cError = Wire.endTransmission();
+    if (i2cError != 0) {
+        // รีเซ็ตด้วยขา RST แล้วจอยังไม่ตอบ: ตัดไฟ Vext แล้วจ่ายใหม่แบบเดียวกับตอนรีบูตบอร์ด
+        // หมายเหตุ: Vext บนบอร์ดนี้จ่ายไฟให้จอ OLED เท่านั้น โมดูลรีเลย์เป็นอุปกรณ์ภายนอกที่ไม่ได้ต่อกับ Vext
+        Serial.printf("ERROR: OLED not responding on I2C (error %d) - power cycling Vext\n", i2cError);
+        Wire.end();
+        digitalWrite(RST_OLED, LOW); // กันไฟย้อนเข้าจอทางขา RST ระหว่างตัดไฟ
+        VextOFF();
+        vTaskDelay(200 / portTICK_PERIOD_MS);
+        VextON();
+        vTaskDelay(100 / portTICK_PERIOD_MS);
+        display.init();
+
+        Wire.beginTransmission(OLED_I2C_ADDRESS);
+        i2cError = Wire.endTransmission();
+        if (i2cError != 0) {
+            Serial.printf("ERROR: OLED still not responding after Vext power cycle (error %d) - check OLED wiring/power\n", i2cError);
+        } else {
+            Serial.println("DEBUG: OLED recovered after Vext power cycle");
+        }
+    }
+
+    display.setBrightness(DISPLAY_BRIGHTNESS_ACTIVE);
+}
+
 void DisplayTimerTask(void *pvParameters) {
     bool wasDisplaySessionActive = false;
 
@@ -871,11 +915,11 @@ void DisplayTimerTask(void *pvParameters) {
         if (displayWakeQueue != NULL &&
             xQueueReceive(displayWakeQueue, &wakeRequest, 0) == pdTRUE &&
             wakeRequest == 1) {
+            reinitDisplay();
             displaySessionActive = true;
             displaySessionStartTime = millis();
             displayPageState = 0;
             displayNodeIndex = 0;
-            display.setBrightness(DISPLAY_BRIGHTNESS_ACTIVE);
         }
 
         if (displaySessionActive &&
@@ -1240,6 +1284,9 @@ void setup() {
 // Task for Button Logic (Separated for responsiveness)
 // หน้าที่เดียวตอนนี้: เพิ่มความสว่างจอชั่วคราวเมื่อกด (reset notification ย้ายไปสั่งผ่าน MQTT เท่านั้น)
 void DisplayControlButtonTask(void *parameter) {
+    unsigned long buttonLowSince = 0;
+    bool buttonStuckWarned = false;
+
     for (;;) {
         bool isPressed = (digitalRead(DISPLAY_BUTTON_PIN) == LOW); // ทำงานร่วมกับ RC Filter 2k/4.7uF
 
@@ -1248,20 +1295,30 @@ void DisplayControlButtonTask(void *parameter) {
                 vTaskDelay(50 / portTICK_PERIOD_MS); // Software Debounce ซ้ำอีกชั้น
                 if (digitalRead(DISPLAY_BUTTON_PIN) == LOW) {
                     buttonPressed = true;
+                    buttonLowSince = millis();
+                    buttonStuckWarned = false;
                     Serial.println("DEBUG: Button Pressed - Showing display at full brightness for 2 minutes");
                     uint8_t wakeRequest = 1;
                     if (displayWakeQueue != NULL) {
                         xQueueOverwrite(displayWakeQueue, &wakeRequest);
                     }
-                    digitalWrite(35, LOW);
+                    digitalWrite(35, HIGH); // LED ติดค้างตลอดที่กด เพื่อยืนยันว่าบอร์ดเห็นการกดปุ่ม (ใช้แยกปัญหาปุ่ม/จอ)
                     ledHeartbeatOn = false;
                 }
+            } else if (!buttonStuckWarned && millis() - buttonLowSince >= 10000) {
+                // ถ้าขาปุ่มไม่กลับเป็น HIGH การกดครั้งต่อไปจะไม่ถูกตรวจจับเลย (GPIO1 มี R 100k ลง GND จากวงจรวัดแบตของบอร์ด)
+                buttonStuckWarned = true;
+                Serial.println("WARNING: Display button line stuck LOW for 10s - further presses cannot be detected, check button wiring/pull-up");
             }
         } else {
+            if (buttonPressed) {
+                digitalWrite(35, LOW);
+                Serial.println("DEBUG: Button Released");
+            }
             buttonPressed = false;
         }
 
-        if (!displaySessionActive) {
+        if (!displaySessionActive && !buttonPressed) {
             if (!ledHeartbeatOn && millis() - lastLedHeartbeatTime >= LED_HEARTBEAT_INTERVAL_MS) {
                 digitalWrite(35, HIGH);
                 ledHeartbeatOn = true;
