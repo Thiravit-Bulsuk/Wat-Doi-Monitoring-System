@@ -1,6 +1,6 @@
 # Wat Doi Monitoring System 🌊⚡
 
-ระบบตรวจวัดระดับน้ำในแท็งก์และสถานะอุปกรณ์ป้องกันฟ้าผ่า (SPD) ระยะไกลผ่านเครือข่าย LoRa พร้อมระบบแจ้งเตือนผ่าน LINE Notify และเชื่อมต่อแดชบอร์ดผ่าน Secure MQTT (TLS) สำหรับวัดดอย
+ระบบตรวจวัดระดับน้ำในแท็งก์และสถานะอุปกรณ์ป้องกันฟ้าผ่า (SPD) ระยะไกลผ่านเครือข่าย LoRa พร้อมระบบแจ้งเตือนผ่าน LINE Messaging API และเชื่อมต่อแดชบอร์ดผ่าน Secure MQTT (TLS) สำหรับวัดดอย
 
 **เว็บแอป:** https://wat-doi-dashboard-542891840694.asia-southeast1.run.app
 
@@ -17,8 +17,10 @@
 - [หลักการทำงานของระบบ Master Polling (Request-Response Protocol)](#-หลักการทำงานของระบบ-master-polling-request-response-protocol)
 - [รายการโหนดและฟังก์ชันการทำงาน (Nodes Specification)](#-รายการโหนดและฟังก์ชันการทำงาน-nodes-specification)
 - [ฮาร์ดแวร์และการต่อวงจร (Hardware & Pinouts)](#-ฮาร์ดแวร์และการต่อวงจร-hardware--pinouts)
+- [โครงสร้างโปรเจกต์ (Project Structure)](#-โครงสร้างโปรเจกต์-project-structure)
 - [การตั้งค่าและการคอมไพล์ (Configuration & Build)](#-การตั้งค่าและการคอมไพล์-configuration--build)
 - [MQTT Topics & API Specification](#-mqtt-topics--api-specification)
+- [แดชบอร์ดเว็บ (Web Dashboard)](#-แดชบอร์ดเว็บ-web-dashboard)
 - [การแจ้งเตือนและการกู้คืนสถานะ (Alerts & Recovery Logic)](#-การแจ้งเตือนและการกู้คืนสถานะ-alerts--recovery-logic)
 - [เอกสารอ้างอิงด้านแบตเตอรี่และ ADC (Battery / ADC Reference)](#-เอกสารอ้างอิงด้านแบตเตอรี่และ-adc-battery--adc-reference)
 - [การแก้ปัญหาเบื้องต้น (Troubleshooting)](#-การแก้ปัญหาเบื้องต้น-troubleshooting)
@@ -34,6 +36,7 @@ graph TD
     subgraph Cloud["Cloud Services"]
         LINE["LINE Messaging / Notify API"]
         MQTT["EMQX Serverless Broker (TLS 8883)"]
+        DASH["Web Dashboard (Cloud Run)<br/>Express gateway + Firestore"]
     end
 
     subgraph Master["Control Center"]
@@ -55,8 +58,9 @@ graph TD
         N20["Node 20: NongPog (SPD กันฟ้าผ่า)"]
     end
 
-    M100 <-->|WiFi / Internet| LINE
+    M100 -->|WiFi / HTTPS push| LINE
     M100 <-->|MQTT over TLS| MQTT
+    MQTT <-->|MQTT over TLS| DASH
     M100 <-->|LoRa Downlink (Poll) & Uplink (Data)| R101
     R101 <-->|LoRa 923MHz SF12| N1
     R101 <-->|LoRa 923MHz SF12| N2
@@ -80,14 +84,18 @@ graph TD
    * Data Nodes ทุกตัวจะเปิดรับสัญญาณ LoRa RX ตลอดเวลา
    * เมื่อได้รับ `POLL_REQ` ที่ตรงกับ Node ID ของตนเอง จะทำการอ่านค่าเซ็นเซอร์ (วัดระยะทางอัลตราโซนิก + คำนวณเปอร์เซ็นต์ หรืออ่านค่าสถานะ SPD และแบตเตอรี่) แล้วส่งกลับหา Master ทันที
 3. **ระบบ Auto-Retry & Real-Time Fault Detection:**
-   * Master รอคำตอบจากแต่ละโหนดเป็นเวลา **4.5 วินาที** (`POLL_TIMEOUT_MS`)
-   * หากสัญญาณขาดหายหรือถูกรบกวน Master จะ **ส่งคำขอซ้ำทันทีสูงสุด 2 ครั้ง** (รวมส่งทั้งหมด 3 ครั้ง)
-   * หากโหนดไม่ตอบกลับครบทั้ง 3 ครั้ง:
-     * Master จะเปลี่ยนสถานะของโหนดนั้นเป็น `STATE_COMM_ERROR` ทันที
-     * ส่งข้อความแจ้งเตือนเข้า LINE ทันที (`"แจ้งเตือน: การสื่อสารขัดข้องที่ DataNode ... (ไม่ตอบกลับคำขอ)"`)
-     * อัปเดตสถานะขึ้น MQTT ทันทีโดยไม่ต้องรอนาน
+   * Master รอคำตอบจากแต่ละโหนดเป็นเวลา **9 วินาที** (`POLL_TIMEOUT_MS`)
+   * หากสัญญาณขาดหายหรือถูกรบกวน Master จะ **ส่งคำขอซ้ำทันทีสูงสุด 2 ครั้ง** (รวมส่งทั้งหมด 3 ครั้งต่อรอบ, `MAX_POLL_RETRIES`)
+   * หากโหนดไม่ตอบกลับครบทั้ง 3 ครั้งในรอบหนึ่ง ระบบจะนับเป็น **1 รอบที่ล้มเหลว** (`commFailureCount`)
+   * เมื่อล้มเหลวติดต่อกันครบ **3 รอบ** (`COMM_FAILURE_THRESHOLD`, ประมาณ 6 นาที นับจากรอบแรกที่ไม่ตอบ เมื่อรอบ Poll ทุก 3 นาที):
+     * Master จะเปลี่ยนสถานะของโหนดนั้นเป็น `STATE_COMM_ERROR`
+     * ส่งข้อความแจ้งเตือนเข้า LINE ผู้รับ Admin (`LINE_ADMIN_USER_ID_SECRET`) (`"แจ้งเตือน: การสื่อสารขัดข้องที่ DataNode ... (ไม่ตอบกลับคำขอ)"`)
+     * ส่งค่า `-1` ขึ้น MQTT ของโหนดนั้น
 4. **การตรวจจับ Repeater ขัดข้อง (Repeater Outage Detection):**
-   * หากในรอบการ Poll ไม่มีโหนดใดตอบกลับเลย (0 โหนด) Master จะระบุว่า **Repeater 101 ขัดข้องหรือไฟดับ** และแจ้งเตือน LINE/MQTT ให้ทราบทันที
+   * Master จะระบุว่า **Repeater 101 ขัดข้องหรือไฟดับ** เมื่อเข้าเงื่อนไขอย่างใดอย่างหนึ่งหลังจบรอบ Poll:
+     * ไม่มีโหนดใดตอบกลับเลยติดต่อกันครบ Threshold ทุกโหนด
+     * หรือมีโหนดตั้งแต่ **3 โหนดขึ้นไป** ขัดข้องพร้อมกัน (`REPEATER_FAIL_NODE_THRESHOLD`) และมีโหนดขัดข้องใหม่ในรอบนั้น
+   * เมื่อเข้าเงื่อนไข Master จะส่งแจ้งเตือน Admin และแสดงสถานะ Repeater ขัดข้อง โดยไม่แจ้งเตือนรายโหนดซ้ำ
 
 ---
 
@@ -107,74 +115,115 @@ graph TD
 | **101** | **Repeater** | - | ไฟหลวง (AC Continuous) | - | ทวนสัญญาณ 2 ทิศทาง (Downlink/Uplink) |
 | **100** | **Master Panel** | 4x Relays + OLED + WiFi | ไฟหลวง (AC Continuous) | - | ศูนย์ควบคุม, แสดงผล, LINE & MQTT Gateway |
 
+### ค่าเกณฑ์ของแต่ละโหนด (Master `nodes[]`)
+
+| Node | Topic | Threshold | Relay | หมายเหตุ |
+| :---: | :--- | :---: | :---: | :--- |
+| 1 | `JD` | 50% | Relay 1 | |
+| 2 | `PhraNon` | 50% | Relay 2 | |
+| 3 | `Plastic` | 10% | - | ไม่มี Relay |
+| 4 | `ThamYai` | 50% | Relay 3 | มีการแจ้งเตือนแบตเตอรี่ |
+| 5 | `RongPui` | 50% | Relay 4 | มีการแจ้งเตือนแบตเตอรี่ |
+| 6 / 7 / 8 | `TaiFa` / `KhonPD` / `SuanMM` | < 10% นาน 2 ชม. | - | ใช้กฎน้ำหมดแท็งก์นานผิดปกติ |
+| 20 | `NongPog` | - | - | SPD (1 = เสีย) |
+
 ---
 
 ## 🔌 ฮาร์ดแวร์และการต่อวงจร (Hardware & Pinouts)
 
-### 1. Data Nodes (Single Ultrasonic: Node 1, 4, 6, 7, 8)
+### 1. Single Ultrasonic Nodes (Node 1, 4, 6, 7, 8)
 * **Trigger Pin:** GPIO `6`
 * **Echo Pin:** GPIO `7`
-* **Vext Control (Sensor Power):** GPIO `21` (Active Low)
+* **Vext Control (Sensor Power):** GPIO `36` บน Heltec V3 (Active LOW: `LOW` = เปิดไฟเซ็นเซอร์)
 * **Manual OLED Inspection Button:** GPIO `0` (PRG Button)
-* **Battery ADC Reading (เฉพาะ Node 4 & 5):**
+* **Battery ADC Reading (เฉพาะ Node 4):**
   * ADC Input: GPIO `1`
   * ADC Control: GPIO `37` (เปิดวงจร Voltage Divider ก่อนอ่าน)
 
-### 2. Dual Ultrasonic Node (Node 2 & 3: PhraNon & Plastic)
+### 2. Node 5 (RongPui)
+* **Trigger Pin:** GPIO `47`
+* **Echo Pin:** GPIO `48`
+* **Battery ADC Reading:** ADC Input GPIO `1`, ADC Control GPIO `37` (ตั้ง `HELTEC_BATTERY_IS_V3_2 = 1`)
+* **Blind Zone:** อ่านระยะใกล้กว่า 25 cm ไม่ได้
+
+### 3. Dual Ultrasonic Node (Node 2 & 3: PhraNon & Plastic)
 * **Tank 2 (PhraNon):** Trigger = GPIO `46`, Echo = GPIO `45`
 * **Tank 3 (Plastic):** Trigger = GPIO `47`, Echo = GPIO `48`
-* **Vext Control:** GPIO `21`
+* **Vext Control:** GPIO `36`
 
-### 3. SPD Node (Node 20: NongPog)
-* **SPD Status Pin:** GPIO `4` (Input Pull-up, รองรับคอนฟิกแบบ Fail-Safe NC/NO)
+### 4. SPD Node (Node 20: NongPog)
+* **SPD Status Pin:** GPIO `4` (Input Pull-up, รองรับคอนฟิกแบบ Fail-Safe NC/NO ด้วย `SPD_IS_NC`)
 
-### 4. Master Node (Node 100)
+### 5. Master Node (Node 100)
 * **Relay Outputs (Active Low):**
   * Relay 1 (JD): GPIO `7`
   * Relay 2 (PhraNon): GPIO `6`
   * Relay 3 (ThamYai): GPIO `5`
   * Relay 4 (RongPui): GPIO `4`
-* **Protected Reset Button:** GPIO `1` (พร้อมวงจร Hardware RC Filter 2kΩ / 4.7µF, กดค้าง 2 วินาทีเพื่อรีเซ็ต)
+* **Display Wake Button:** GPIO `1` (พร้อมวงจร Hardware RC Filter 2kΩ / 4.7µF, กดครั้งเดียวเพื่อเปิดจอสว่างนาน 2 นาที; ไม่ใช่ปุ่มรีเซ็ต)
 * **Status LED (Feedback):** GPIO `35` (White LED บนบอร์ด)
 * **OLED Display:** Built-in SSD1306 (SDA = GPIO `17`, SCL = GPIO `18`, RST = GPIO `21`)
 
 ---
 
-## ⚙️ การตั้งค่าและการคอมไพล์ (Configuration & Build)
+## 🗂️ โครงสร้างโปรเจกต์ (Project Structure)
 
-โปรเจกต์นี้จัดการซอร์สโค้ดและไลบรารีผ่าน **PlatformIO**
-
-### โครงสร้าง PlatformIO Environments ใน `platformio.ini`:
-```ini
-# โหนดตรวจวัดข้อมูล (Data Nodes)
-[env:node_1_jd]
-[env:node_2_3_phranon_plastic]
-[env:node_4_thamyai]
-[env:node_5_rongpui]
-[env:node_6_taifa]
-[env:node_7_khonpd]
-[env:node_8_suanmm]
-[env:node_20_nongpog]
-
-# โหนดศูนย์กลางและทวนสัญญาณ
-[env:repeater_node_101]
-[env:master_node_100]
-
-# เครื่องมือทดสอบฮาร์ดแวร์และสัญญาณ
-[env:node_test_thamyai_sender]
-[env:node_test_repeater_receiver]
-[env:Hardware_Test_Pin47]
+```text
+├── platformio.ini          # PlatformIO environments (1 env = 1 firmware)
+├── src/                    # ซอร์สโค้ดของแต่ละโหนด (Node_*.cpp, Board_Health_Check_*.cpp, Node_Test_*.cpp)
+├── include/
+│   ├── NodeConfig.h        # ค่าคงที่ Polling/Retry, โครงสร้างแพ็กเก็ต LoRa, โครงสร้าง Node
+│   ├── secrets.example.h   # แม่แบบ Secret (คัดลอกเป็น secrets.h, ไม่ถูก commit)
+│   └── README.md           # ไฟล์ประกอบ (ซ้ำกับ README นี้บางส่วน)
+├── lib/                    # ไลบรารีที่ vendor มา: Heltec_ESP32_Dev-Boards, PubSubClient, SX12XXLT_LoRa_library, SimpleTimer-master
+├── dashboard/              # Web Dashboard gateway (Node.js + Express + MQTT + Firestore) และสคริปต์ deploy ไป Cloud Run
+├── src/flows.json          # Node-RED flows (ดูคำอธิบายใน src/README.md)
+└── docs/, test/            # รูปภาพประกอบ / โฟลเดอร์ทดสอบ (ยังไม่มีเทสต์อัตโนมัติ)
 ```
 
-### การตั้งค่าการเชื่อมต่อ (คัดลอก `include/secrets.example.h` เป็น `include/secrets.h` ซึ่งไม่ถูก commit):
+---
+
+## ⚙️ การตั้งค่าและการคอมไพล์ (Configuration & Build)
+
+โปรเจกต์นี้จัดการซอร์สโค้ดและไลบรารีผ่าน **PlatformIO** (framework `arduino`, board `heltec_wifi_lora_32_V3`, `monitor_speed = 115200`)
+
+### Environments ใน `platformio.ini`
+
+| Environment | ไฟล์ซอร์ส | ใช้สำหรับ |
+| :--- | :--- | :--- |
+| `node_1_jd` | `Node_01_JD.cpp` | Data Node 1 (JD) |
+| `node_2_3_phranon_plastic` | `Node_02_03_PhraNon_Plastic.cpp` | Data Node 2 & 3 (บอร์ดเดียว 2 แท็งก์) |
+| `node_4_thamyai` | `Node_04_ThamYai.cpp` | Data Node 4 (ถ้ำใหญ่, Solar + แบตเตอรี่) |
+| `node_5_rongpui` | `Node_05_RongPui.cpp` | Data Node 5 (โรงปุ๋ย, Solar + แบตเตอรี่) |
+| `node_6_taifa` | `Node_06_TaiFa.cpp` | Data Node 6 (ท้ายฝาย) |
+| `node_7_khonpd` | `Node_07_KhonPD.cpp` | Data Node 7 (ขอนผาดำ) |
+| `node_8_suanmm` | `Node_08_SuanMM.cpp` | Data Node 8 (สวน ม.ม.) |
+| `node_20_nongpog` | `Node_20_SPD_NongPog.cpp` | SPD Node 20 (หนองป๊อก) |
+| `repeater_node_101` | `Node_101_Repeater.cpp` | Repeater 101 |
+| `master_node_100` | `Node_100_Master_MainPannel.cpp` | Master Panel 100 |
+| `node_test_jd_nosensor` | `Node_Test_JD_NoSensor.cpp` | ทดสอบ Node 1 โดยไม่มีเซ็นเซอร์ (extends `node_1_jd`) |
+| `node_test_thamyai_sender` | `Node_Test_ThamYai_LoRa_Sender.cpp` | ทดสอบส่ง LoRa จาก Node 4 |
+| `node_test_repeater_receiver` | `Node_Test_Repeater_Receiver.cpp` | ทดสอบรับ LoRa ที่ Repeater |
+| `master_test_relay_led` | `Node_Test_Master_RelayLED.cpp` | ทดสอบ Relay และ LED บน Master |
+| `node_test_vext_out_pin` | `Node_Test_Vext_Out_Pin.cpp` | ทดสอบขา Vext |
+| `node_test_battery_button` | `Node_Test_Battery_Button.cpp` | ทดสอบแบตเตอรี่และปุ่ม |
+| `Hardware_Test_Pin47` | `Hardware_Test_Pin47.cpp` | ทดสอบขา GPIO 47 |
+| `board_health_check_new` | `Board_Health_Check_NewBoard.cpp` | ตรวจสุขภาพบอร์ดใหม่ |
+| `board_health_check_suspect` | `Board_Health_Check_SuspectBoard.cpp` | ตรวจสุขภาพบอร์ดที่สงสัยว่าเสีย |
+
+### การตั้งค่าความลับ (คัดลอก `include/secrets.example.h` เป็น `include/secrets.h` ซึ่งอยู่ใน `.gitignore`)
 * **WiFi:** `WIFI_SSID`, `WIFI_PASSWORD`
-* **MQTT:** `MQTT_USERNAME`, `MQTT_PASSWORD` (Broker URL, Port 8883 และ Root CA อยู่ใน `src/Node_100_Master_MainPannel.cpp`)
-* **LINE Messaging API:** `LINE_CHANNEL_ACCESS_TOKEN` (Target Group/User ID อยู่ใน `src/Node_100_Master_MainPannel.cpp`)
+* **MQTT:** `MQTT_SERVER`, `MQTT_USERNAME`, `MQTT_PASSWORD` (Port 8883 และ Root CA อยู่ใน `src/Node_100_Master_MainPannel.cpp`)
+* **LINE Messaging API:** `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_USER_ID_SECRET` (ผู้รับแจ้งเตือนระดับน้ำ/SPD), `LINE_ADMIN_USER_ID_SECRET` (ผู้รับแจ้งเตือนระบบ เช่น Comm Error, Repeater, แบตเตอรี่)
+* **Web Dashboard (ไม่บังคับ):** `HISTORY_URL`, `HISTORY_TOKEN` — หากว่างจะปิดการส่งประวัติขึ้นเว็บแอป
 
 ### คำสั่งคอมไพล์ผ่าน PlatformIO CLI:
 ```bash
-# คอมไพล์ทุก Environment พร้อมกัน
+# คอมไพล์ทุก Environment
 pio run
+
+# คอมไพล์ environment เดียว
+pio run -e node_1_jd
 
 # คอมไพล์และอัปโหลดเฉพาะ Master Node
 pio run -e master_node_100 -t upload
@@ -208,6 +257,11 @@ pio run -e repeater_node_101 -t upload
 | `RongPui/battery` | แรงดันแบตเตอรี่โรงปุ๋ย | `0.00` - `4.20` (V) |
 | `notification_status` | สถานะระบบแจ้งเตือน | `1` = เปิดใช้งาน, `0` = ปิด |
 | `message` | บันทึกข้อความและ Log สถานะ | String ข้อความอธิบายสถานะ |
+| `link_quality/<Topic>` | คุณภาพลิงก์ (RSSI/SNR) จาก Node ถึง Repeater | ข้อความ RSSI/SNR |
+| `master_status` | สถานะออนไลน์ของ Master (Last Will) | `online` / `offline` (retained) |
+| `master_last_update` | เวลาจริง (NTP) ของชุดข้อมูลล่าสุด | String เวลา (retained) |
+
+> Telemetry ทั้งหมดส่งแบบ **retained** เพื่อให้ผู้ Subscribe ได้ค่าล่าสุดทันทีเมื่อเชื่อมต่อ และส่งเป็นชุดหลังจบแต่ละรอบ Poll
 
 ### 📥 Remote Control Subscribe Topics (Dashboard / App ➔ Master)
 
@@ -220,32 +274,53 @@ pio run -e repeater_node_101 -t upload
 
 ---
 
+## 🌐 แดชบอร์ดเว็บ (Web Dashboard)
+
+โฟลเดอร์ `dashboard/` เป็น Gateway (Node.js + Express) ที่ Subscribe ข้อมูลจาก MQTT Broker, เก็บประวัติไว้ใน Firestore และให้บริการหน้าเว็บแดชบอร์ด รันบน Google Cloud Run (`asia-southeast1`)
+
+* **Endpoints หลัก:** `GET /api/dashboard`, `GET /api/logs`, `GET /api/levels`, `POST /api/history` (รับประวัติจาก Master ด้วย `HISTORY_TOKEN`), `POST /api/notification`, `POST /api/command` (ต้องใส่ `CONTROL_PASSWORD`)
+* **คำสั่งที่ส่งไปยัง Master ผ่าน `/api/command`:** `request_data`, `reset_notification`, `reset_system`
+* **ตัวแปรสภาพแวดล้อม (`dashboard/.env`):** `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`, `HISTORY_TOKEN`, `CONTROL_PASSWORD`, `PORT` (ค่าเริ่มต้น 4173)
+* **การ Deploy:** ใช้ `dashboard/deploy.sh` เท่านั้น **ห้ามรัน `gcloud run deploy` โดยตรง** เพราะจะลบ Env Var เดิมทั้งหมดของ Service
+* รายละเอียดเพิ่มเติม: [dashboard/README.md](dashboard/README.md)
+
+---
+
 ## 🔔 การแจ้งเตือนและการกู้คืนสถานะ (Alerts & Recovery Logic)
 
 1. **ระดับน้ำต่ำกว่าเกณฑ์ (Low Water Threshold):**
-   * ตรวจสอบค่าต่ำกว่า Threshold ต่อเนื่อง 3 ครั้ง
-   * สั่งเปิด Relay ประจำแท็งก์ และส่งข้อความเตือนเข้า LINE
+   * ต้องอ่านค่าได้ต่ำกว่า Threshold **ติดต่อกัน 10 รอบ Poll** (`LOW_THRESHOLD`) จึงจะแจ้งเตือน (ประมาณ 30 นาที)
+   * สั่งเปิด Relay ประจำแท็งก์ และส่งข้อความเตือนเข้า LINE (ผู้รับทั่วไป `LINE_USER_ID_SECRET`)
+   * เมื่อระดับน้ำกลับมาปกติ Relay จะถูกปิดอัตโนมัติ และสถานะกลับเป็นปกติ
 2. **น้ำหมดแท็งก์ผิดปกติ (TaiFa, KhonPD, SuanMM):**
-   * หากระดับน้ำต่ำกว่า 10% ต่อเนื่องเกิน 2 ชั่วโมง จะส่งแจ้งเตือนพิเศษ
+   * หากระดับน้ำต่ำกว่า 10% ต่อเนื่องเกิน 2 ชั่วโมง จะส่งแจ้งเตือนพิเศษ (ไม่มี Relay)
 3. **แบตเตอรี่ต่ำ (Low Battery Alert):**
-   * สำหรับ Node 4 และ Node 5 หากแบตเตอรี่ต่ำกว่า `3.40V` ระบบจะส่งแจ้งเตือน
-4. **การกู้คืนระบบ (Auto-Recovery & Grace Period):**
-   * เมื่อโหนดที่เคยขาดการติดต่อตอบกลับสำเร็จ Master จะเปลี่ยนสถานะกลับเป็น `STATE_NORMAL` ทันที พร้อมส่ง LINE แจ้งเตือนว่าโหนดกลับมาออนไลน์ และอัปเดตสถานะบน MQTT ทันที
+   * สำหรับ Node 4 และ Node 5 หากแบตเตอรี่ต่ำกว่า `2.40V` ระบบจะส่งแจ้งเตือนไปยัง Admin ครั้งเดียว
+   * จะไม่แจ้งซ้ำจนกว่าแบตเตอรี่จะกลับมาสูงกว่า `3.50V` (ป้องกันการแจ้งเตือนรัวเมื่อค่าแกว่ง) จึงส่งข้อความ "กลับมาปกติ"
+4. **SPD (Node 20):** เมื่อสถานะเป็น "เสีย/ชำรุด" จะส่งแจ้งเตือนเข้า LINE กลุ่มผู้ใช้ทั่วไป
+5. **การสื่อสารขัดข้อง (Comm Error):** ดูรายละเอียดในหัวข้อ Polling ด้านบน แจ้งเตือนไปยัง Admin
+6. **การกู้คืนระบบ (Auto-Recovery & Grace Period):**
+   * เมื่อโหนดที่เคยขาดการติดต่อตอบกลับสำเร็จ Master จะเปลี่ยนสถานะกลับเป็น `STATE_NORMAL` ทันที และอัปเดตสถานะบน MQTT ทันที
+   * หาก Repeater เพิ่งกลับมาทำงานภายใน **15 นาที** (`RECOVERY_GRACE_PERIOD`) ระบบจะกู้คืนโหนดแบบเงียบ ไม่ส่ง LINE รายโหนดซ้ำ
+   * การกลับมาของ Repeater ทั้งระบบจะแจ้งเตือน Admin หนึ่งครั้ง
 
 ---
 
 ## 🛠️ การแก้ปัญหาเบื้องต้น (Troubleshooting)
 
 * **ระดับน้ำแสดง -1 หรือค่าคงที่ผิดปกติ:**
-  * ตรวจสอบสิ่งกีดขวางหน้าเซ็นเซอร์ Ultrasonic JSN-SR04T (ระยะบอด Dead Zone คือต่ำกว่า 22 cm)
+  * ตรวจสอบสิ่งกีดขวางหน้าเซ็นเซอร์ Ultrasonic JSN-SR04T (ค่าระยะที่อ่านไม่ได้ในโค้ด: Node 5 กำหนด Blind Zone ไว้ที่ 25 cm)
   * ตรวจสอบสาย Trigger/Echo และไฟเลี้ยง Vext
-* **ขึ้นแจ้งเตือนการสื่อสารขัดข้องพร้อมกันทุกโหนด:**
-  * แสดงว่า **Repeater 101** ไฟดับหรือมีปัญหา ให้ตรวจสอบจุดติดตั้ง Repeater
+* **ขึ้นแจ้งเตือนการสื่อสารขัดข้องพร้อมกันหลายโหนด:**
+  * แสดงว่า **Repeater 101** ไฟดับหรือมีปัญหา ให้ตรวจสอบจุดติดตั้ง Repeater และ Log Serial ของ Repeater
 * **LINE ไม่แจ้งเตือน:**
   * ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตของ Master Node บนหน้าจอ OLED
-  * ตรวจสอบอายุและสิทธิ์ของ LINE Access Token
-* **ปุ่มกด Reset บน Master ไม่ทำงาน:**
-  * ปุ่มต้อง **กดค้างอย่างน้อย 2 วินาที** (เพื่อป้องกัน Noise ทางไฟฟ้าจากสายยาว) ไฟ LED สีขาว (Pin 35) จะติดสว่างระหว่างกดเพื่อยืนยันการกดปุ่ม
+  * ตรวจสอบอายุและสิทธิ์ของ `LINE_CHANNEL_ACCESS_TOKEN` และ User ID ใน `secrets.h`
+* **ปุ่มบน Master กดแล้วจอไม่ติด:**
+  * ดูไฟ LED สีขาว (GPIO 35) ขณะกดปุ่มค้าง: **LED ติดแต่จอไม่ติด** = ปัญหาอยู่ที่จอ/สายจอ (Serial จะขึ้น `ERROR: OLED not responding on I2C` ถ้าจอไม่ตอบ) ส่วน **LED ไม่ติด** = บอร์ดไม่เห็นการกดปุ่ม ให้ตรวจสายปุ่ม
+  * ถ้า LED ติดค้างตลอดและ Serial ขึ้น `WARNING: Display button line stuck LOW` แสดงว่าขา GPIO 1 ไม่กลับเป็น HIGH (ขานี้มี R 100kΩ ลง GND จากวงจรวัดแบตของบอร์ด) ให้เพิ่ม R pull-up ภายนอก 10kΩ ระหว่าง GPIO 1 กับ 3V3
+  * ตรวจสายไฟของจอ OLED ว่าไม่ขาดหรือแตะกัน และวัดแรงดันไฟเลี้ยงจอให้ได้ประมาณ 5V
+  * ปุ่มเปิดจอ (GPIO 1) ไม่ได้รีเซ็ตระบบ การรีเซ็ตต้องสั่งผ่าน MQTT (`reset_system`) หรือรอรีบูตอัตโนมัติทุก 12 ชั่วโมง
 
 ---
 
