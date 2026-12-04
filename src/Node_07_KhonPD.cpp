@@ -61,6 +61,11 @@ RTC_DATA_ATTR bool isTankEmpty = false;
 RTC_DATA_ATTR int refillConfirmationCount = 0; 
 const int REFILL_THRESHOLD = 3;  
 
+const float EMA_ALPHA = 0.3;          // ยิ่งน้อยยิ่งลื่น แต่ตอบสนองช้า
+const float MAX_STEP_CM = 10.0;       // การเปลี่ยนแปลงต่อรอบที่ยอมรับได้โดยไม่ต้องยืนยัน
+const int SPIKE_THRESHOLD = 2;        // จำนวนรอบที่ต้องยืนยันการเปลี่ยนแปลงใหญ่
+RTC_DATA_ATTR int spikeConfirmationCount = 0;
+
 RTC_DATA_ATTR uint8_t lastPercentage = 100; 
 
 // Forward declaration
@@ -167,24 +172,26 @@ float readDistance() {
         }
 
         int bestClusterSize = 0;
-        float bestClusterAvg = 0;
+        int bestClusterStart = 0;
         for (int i = 0; i < validCount; i++) {
             int count = 0;
-            float sum = 0;
             for (int j = i; j < validCount; j++) {
                 if (validReadings[j] - validReadings[i] <= CLUSTER_RANGE) {
                     count++;
-                    sum += validReadings[j];
                 } else { break; }
             }
             if (count > bestClusterSize) {
                 bestClusterSize = count;
-                bestClusterAvg = sum / count;
+                bestClusterStart = i;
             }
         }
 
         if (bestClusterSize >= MIN_CLUSTER_SIZE && bestClusterSize >= errorCount) {
-            return bestClusterAvg;
+            int mid = bestClusterStart + bestClusterSize / 2;
+            if (bestClusterSize % 2 == 1) {
+                return validReadings[mid];
+            }
+            return (validReadings[mid - 1] + validReadings[mid]) / 2.0;
         }
     }
     return -1.0;
@@ -218,9 +225,15 @@ uint8_t measureAndCalculatePercentage() {
                 percentage = 0;
             }
         } else {
-            lastValidDistance = distance;
-            long p = map(lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
-            percentage = (uint8_t)constrain(p, 0, 100);
+            if (spikeConfirmationCount < SPIKE_THRESHOLD && fabs(distance - lastValidDistance) > MAX_STEP_CM) {
+                spikeConfirmationCount++;
+                percentage = lastPercentage;
+            } else {
+                spikeConfirmationCount = 0;
+                lastValidDistance = EMA_ALPHA * distance + (1.0 - EMA_ALPHA) * lastValidDistance;
+                long p = map((long)lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
+                percentage = (uint8_t)constrain(p, 0, 100);
+            }
             refillConfirmationCount = 0;
         }
     }
