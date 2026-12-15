@@ -29,6 +29,7 @@ const nodeDefinitions = [
 const state = {
   masterOnline: false,
   lastUpdate: null,
+  lastHistoryAt: null,
   notificationEnabled: null,
   mqttConnected: false,
   nodes: new Map(nodeDefinitions.map((node) => [node.topic, { ...node, value: null, batteryValue: null, linkQuality: null, updatedAt: null, error: false }])),
@@ -71,6 +72,9 @@ function getAlerts() {
     }
   }
   if (!state.masterOnline) alerts.push({ node: 'Master', type: 'system', message: 'Master offline' });
+  else if (state.lastHistoryAt && Date.now() - state.lastHistoryAt > HISTORY_STALE_MS) {
+    alerts.push({ node: 'Master', type: 'history', message: 'No history uploaded for over 30 minutes' });
+  }
   return alerts;
 }
 
@@ -134,6 +138,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 const TODAY_CACHE_MS = 60 * 1000;
 const PAST_CACHE_MS = 10 * 60 * 1000;
+const HISTORY_STALE_MS = 30 * 60 * 1000;
 const UPLOAD_MAX_ITEMS = 50;
 const LOG_TEXT_MAX = 200;
 const LEVELS = 'waterLevels';
@@ -215,6 +220,17 @@ async function saveHistory(logs, samples) {
   if (logDays.size || levelDays.size) await batch.commit();
 }
 
+// In-memory state is lost on a Cloud Run restart, so restore the last upload time from the newest stored sample.
+async function seedLastHistory() {
+  try {
+    const docs = await Promise.all(historyDays().map((key) => readDay(LEVELS, key)));
+    const newest = docs.flatMap((doc) => doc.samples || []).reduce((max, sample) => Math.max(max, sample.t || 0), 0);
+    if (newest && !state.lastHistoryAt) state.lastHistoryAt = newest;
+  } catch (error) {
+    console.error('Seed history time failed:', error.message);
+  }
+}
+
 // Called by the master about once a minute when it has new logs or level samples.
 app.post('/api/history', async (request, response) => {
   if (!historyToken) return response.status(503).json({ error: 'HISTORY_TOKEN not set' });
@@ -226,6 +242,7 @@ app.post('/api/history', async (request, response) => {
   }
   try {
     await saveHistory(logs, samples);
+    state.lastHistoryAt = Date.now();
     response.json({ ok: true });
   } catch (error) {
     console.error('Save history failed:', error.message);
@@ -272,7 +289,7 @@ app.get('/api/dashboard', (_request, response) => {
   const alerts = getAlerts();
   const linkQualityCount = nodes.filter((node) => node.linkQuality).length;
   response.json({
-    system: { masterOnline: state.masterOnline, mqttConnected: state.mqttConnected, lastUpdate: state.lastUpdate, notificationEnabled: state.notificationEnabled, repeaterLink: linkQualityCount ? 'live' : 'unknown', linkQualityCount, responding, total: nodes.length, alertCount: alerts.length },
+    system: { masterOnline: state.masterOnline, mqttConnected: state.mqttConnected, lastUpdate: state.lastUpdate, notificationEnabled: state.notificationEnabled, repeaterLink: linkQualityCount ? 'live' : 'unknown', linkQualityCount, responding, total: nodes.length, alertCount: alerts.length, historyUpdatedAt: state.lastHistoryAt ? new Date(state.lastHistoryAt).toISOString() : null },
     nodes,
     alerts,
     events: state.events
@@ -359,4 +376,7 @@ app.post('/api/command', (request, response) => {
   });
 });
 
-app.listen(port, () => console.log(`Dashboard gateway listening on http://localhost:${port}`));
+app.listen(port, () => {
+  console.log(`Dashboard gateway listening on http://localhost:${port}`);
+  seedLastHistory();
+});

@@ -177,7 +177,7 @@
         <h1>Water Monitoring</h1>
         <div class="sub">ภาพรวมระดับน้ำและสถานะระบบภาคสนาม</div>
       </div>
-      <div class="connection"><span class="dot" id="masterDot"></span><span id="masterState">MASTER ONLINE</span></div>
+      <div class="connection"><span class="dot" id="masterDot"></span><span id="masterState">MASTER ONLINE</span><button class="chart-btn" id="refreshBtn" aria-label="รีเฟรชหน้า">↻ รีเฟรช</button></div>
     </header>
 
     <div class="summary">
@@ -378,6 +378,8 @@
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) refreshDashboard({ showLoading: true });
     });
+    // iPhone home-screen web apps have no pull-to-refresh, so reload the whole page (HTML and JS) on demand.
+    document.querySelector('#refreshBtn').addEventListener('click', () => location.reload());
 
     notificationSwitch.addEventListener('change', async () => {
       const password = getControlPassword();
