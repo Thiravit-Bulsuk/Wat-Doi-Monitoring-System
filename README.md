@@ -2,7 +2,7 @@
 
 ระบบตรวจวัดระดับน้ำในแท็งก์และสถานะอุปกรณ์ป้องกันฟ้าผ่า (SPD) ระยะไกลผ่านเครือข่าย LoRa พร้อมระบบแจ้งเตือนผ่าน LINE Messaging API และเชื่อมต่อแดชบอร์ดผ่าน Secure MQTT (TLS) สำหรับวัดดอย
 
-**เว็บแอป:** https://wat-doi-dashboard-542891840694.asia-southeast1.run.app
+**เว็บแอป:** https://wat-doi-dashboard-tgtmz75xwa-as.a.run.app
 
 <img src="dashboard/wat-doi-dashboard-qr.png" alt="QR code เว็บแอป" width="180">
 
