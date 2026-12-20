@@ -18,13 +18,10 @@
 // Define sensor pin
 #define TRIGGER_PIN 6
 #define ECHO_PIN 7
-
-// Battery Measurement Pin
-// Big tank board was replaced with Heltec WiFi LoRa 32 V3.2.
-// Keep the 3.1 logic intact for the fertilizer site board.
-#define ADC_BATTERY_PIN 1
-#define ADC_BATTERY_CTRL_PIN 37
-#define HELTEC_BATTERY_IS_V3_2 1
+// Relay in the charging line: cut charging while measuring so charger noise does not corrupt the echo.
+#define CHARGE_RELAY_PIN 4
+#define CHARGE_ON_LEVEL HIGH
+#define CHARGE_OFF_LEVEL LOW
 
 // Define Tank Constants (Calibration)
 const int TANK_FULL_CM = 42;
@@ -73,15 +70,49 @@ RTC_DATA_ATTR bool isTankEmpty = false;
 RTC_DATA_ATTR int refillConfirmationCount = 0;
 const int REFILL_THRESHOLD = 3; // ต้องอ่านค่าได้กี่ครั้งถึงจะเชื่อว่าน้ำมาจริง
 
+const int HISTORY_SIZE = 5;   // จำนวนค่าที่ยอมรับแล้วล่าสุด ใช้เป็นแนวโน้มและค่าเกลี่ย
+const float JUMP_CM = 10.0;   // ค่าที่ห่างจากแนวโน้มเกินนี้ถือว่าผิดสังเกต
+const int MAX_REJECTS = 6;    // ปฏิเสธติดกันเกินนี้ = ระดับเปลี่ยนจริง รับค่าใหม่เป็นฐานใหม่
+RTC_DATA_ATTR float distHistory[HISTORY_SIZE];
+RTC_DATA_ATTR int distHistoryCount = 0;
+RTC_DATA_ATTR int rejectCount = 0;
+
+float historyMedian() {
+  float tmp[HISTORY_SIZE];
+  for (int i = 0; i < distHistoryCount; i++) tmp[i] = distHistory[i];
+  for (int i = 1; i < distHistoryCount; i++) {
+    float key = tmp[i];
+    int j = i - 1;
+    while (j >= 0 && tmp[j] > key) {
+      tmp[j + 1] = tmp[j];
+      j--;
+    }
+    tmp[j + 1] = key;
+  }
+  return tmp[distHistoryCount / 2];
+}
+
+float historyMean() {
+  float sum = 0;
+  for (int i = 0; i < distHistoryCount; i++) sum += distHistory[i];
+  return sum / distHistoryCount;
+}
+
+void pushHistory(float d) {
+  if (distHistoryCount == HISTORY_SIZE) {
+    for (int i = 1; i < HISTORY_SIZE; i++) distHistory[i - 1] = distHistory[i];
+    distHistoryCount--;
+  }
+  distHistory[distHistoryCount++] = d;
+}
+
 RTC_DATA_ATTR uint8_t lastPercentage =
     100; // ใช้ RTC_DATA_ATTR เพื่อจำค่าตอน Deep Sleep
 RTC_DATA_ATTR bool hasSentInitialZero =
     false; // ส่ง 0% ครั้งแรกเมื่อยังไม่มีประวัติ (ป้องกัน Comm Error)
-float globalBatteryVoltage = 0.0; // เก็บค่าแบตเตอรี่ที่วัดได้ตอนเริ่มระบบ
 
 // Forward declaration
 float readDistance(bool enforceSensorLimit = true);
-float readBatteryVoltage();
 void ButtonTask(void *parameter);
 
 // Function to initialize LoRa module
@@ -98,33 +129,24 @@ bool initLoRa() {
 void showStatus() {
   Serial.println("Button Pressed: Showing Status");
 
-  // 1) Let the board settle before any battery measurement.
+  // 1) Power down the OLED before measuring distance.
   display.displayOff();
   VextOFF();
-  delay(500);
 
-  // 2) Measure battery while the board is quiet and the sensor is not powered.
-  globalBatteryVoltage = readBatteryVoltage();
-  Serial.printf("Manual Read Battery: %.2f V\n", globalBatteryVoltage);
-
-  // 3) Only after battery read is complete, power the sensor and measure depth.
-  VextON();
-  delay(50);
+  // 2) Measure depth. The sensor runs from the stable 5 V supply.
   float d = readDistance(false);
   Serial.print("Manual Read Distance: ");
   Serial.println(d);
 
-  // 4) Finally initialize OLED and show all results on screen.
+  // 3) Power the OLED (Vext) and show the results on screen.
+  VextON();
+  delay(50);
   display.init();
   display.displayOn();
   display.clear();
   display.setTextAlignment(TEXT_ALIGN_CENTER);
   display.setFont(ArialMT_Plain_16);
   display.drawString(64, 0, "Node 4: ThamYai");
-
-  // แสดงแบตเตอรี่บนหน้าจอ OLED
-  display.setFont(ArialMT_Plain_16);
-  display.drawString(64, 40, "Bat: " + String(globalBatteryVoltage, 2) + "V");
 
   // แสดงสถานะระดับน้ำ และระยะทาง (เมตร)
   if (d < 0) {
@@ -268,76 +290,90 @@ float readDistance(bool enforceSensorLimit) {
   return -1.0; // ถ้าลองครบแล้วยังไม่ได้ผล ให้คืนค่า Error
 }
 
-// Function to read battery voltage
-float readBatteryVoltage() {
-  // Critical quiet-state check: stop all sensor load before measuring the battery.
-  pinMode(Vext, OUTPUT);
-  digitalWrite(Vext, HIGH); // OFF = remove sensor supply and load droop
-
-  pinMode(TRIGGER_PIN, OUTPUT);
-  digitalWrite(TRIGGER_PIN, LOW); // keep ultrasonic burst silent
-
-  // Allow the ADC sampling node and supply rail to settle before reading.
-  delay(500);
-
-  pinMode(ADC_BATTERY_CTRL_PIN, OUTPUT);
-  pinMode(ADC_BATTERY_PIN, INPUT);
-  analogSetPinAttenuation(ADC_BATTERY_PIN, ADC_11db);
-
-  // Heltec WiFi LoRa 32 V3.1/V3.2 battery example formula.
-  // This uses the actual divider ratio 390k/100k and the real multimeter
-  // calibration point to correct the ADC reading.
-  const int ADC_RESOLUTION = 12;
-  const int ADC_MAX = (1 << ADC_RESOLUTION) - 1;
-  const float ADC_FULL_SCALE_V = 3.3f;
-  const int R1 = 390;
-  const int R2 = 100;
-
-  // Use the real firmware display value as the calibration reference, not a
-  // manually compensated value. If the displayed value was 3.82V while the
-  // multimeter measured 3.80V, then the correction factor is 3.80 / 3.82.
-  const float MULTIMETER_VOLTAGE = 3.80f;
-  const float ACTUAL_DISPLAYED_VOLTAGE = 3.42f;
-
-  const float CALIBRATION_FACTOR =
-      (ADC_FULL_SCALE_V / (float)ADC_MAX) *
-      ((float)(R1 + R2) / (float)R2) *
-      (MULTIMETER_VOLTAGE / ACTUAL_DISPLAYED_VOLTAGE);
-
-  const uint8_t SAMPLE_COUNT = 20;
-  uint32_t rawSum = 0;
-#if HELTEC_BATTERY_IS_V3_2
-  digitalWrite(ADC_BATTERY_CTRL_PIN, HIGH);
-#else
-  digitalWrite(ADC_BATTERY_CTRL_PIN, LOW);
-#endif
-  delay(100);
-
-  for (uint8_t i = 0; i < SAMPLE_COUNT; ++i) {
-    rawSum += analogRead(ADC_BATTERY_PIN);
-    delay(10);
+// One set of pings. The median of the valid echoes is used, so a single noisy echo cannot win.
+float readOnce() {
+  const int PINGS = 5;
+  float valid[PINGS];
+  int count = 0;
+  for (int i = 0; i < PINGS; i++) {
+    digitalWrite(TRIGGER_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIGGER_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIGGER_PIN, LOW);
+    long duration = pulseIn(ECHO_PIN, HIGH, 40000);
+    float dist = (duration * 0.0343) / 2;
+    if (duration != 0 && dist >= 25.0 && dist <= SENSOR_LIMIT_CM) {
+      valid[count++] = dist;
+    }
+    delay(80);
   }
-  digitalWrite(ADC_BATTERY_CTRL_PIN, HIGH);
+  if (count < 3) return -1.0;
+  for (int i = 1; i < count; i++) { // insertion sort
+    float key = valid[i];
+    int j = i - 1;
+    while (j >= 0 && valid[j] > key) {
+      valid[j + 1] = valid[j];
+      j--;
+    }
+    valid[j + 1] = key;
+  }
+  return valid[count / 2];
+}
 
-  float avgRaw = (float)rawSum / (float)SAMPLE_COUNT;
-  float batteryVoltage = avgRaw * CALIBRATION_FACTOR;
+// Clock from the master (seconds since midnight, Bangkok time). -1 = unknown.
+float clockSecondOfDay = -1.0f;
+unsigned long clockSetMillis = 0;
 
-  if (batteryVoltage < 0.0f)
-    batteryVoltage = 0.0f;
-  if (batteryVoltage > 5.5f)
-    batteryVoltage = 5.5f;
+// Charging is cut only 06:00-18:00. Without a known time, charging is never cut.
+bool isChargeCutWindow() {
+  if (clockSecondOfDay < 0) return false;
+  unsigned long elapsed = (millis() - clockSetMillis) / 1000;
+  long now = ((long)clockSecondOfDay + (long)elapsed) % 86400;
+  return now >= 6 * 3600 && now < 18 * 3600;
+}
 
-  Serial.printf("ADC raw avg: %.2f | Calculated Battery: %.2f V\n", avgRaw,
-                batteryVoltage);
+// Cut the charging relay, wait for the charger noise to settle, then take 3 readings.
+// A reading is accepted only when at least 2 of the 3 agree within 5 cm.
+// Charging is restored before returning.
+float measureWithChargeCut() {
+  const uint32_t CHARGE_CUT_SETTLE_MS = 1000;
+  const int READINGS = 3;
+  const float AGREE_CM = 5.0;
 
-  return batteryVoltage;
+  bool cut = isChargeCutWindow();
+  if (cut) {
+    digitalWrite(CHARGE_RELAY_PIN, CHARGE_OFF_LEVEL);
+    delay(CHARGE_CUT_SETTLE_MS);
+  }
+
+  float readings[READINGS];
+  for (int i = 0; i < READINGS; i++) {
+    readings[i] = readOnce();
+    Serial.printf("Reading %d (charge %s): %.1f cm\n", i + 1, cut ? "cut" : "on", readings[i]);
+  }
+
+  if (cut) digitalWrite(CHARGE_RELAY_PIN, CHARGE_ON_LEVEL);
+
+  for (int i = 0; i < READINGS; i++) {
+    if (readings[i] < 0) continue;
+    float sum = 0;
+    int agree = 0;
+    for (int j = 0; j < READINGS; j++) {
+      if (readings[j] >= 0 && fabs(readings[j] - readings[i]) <= AGREE_CM) {
+        sum += readings[j];
+        agree++;
+      }
+    }
+    if (agree >= 2) return sum / agree;
+  }
+  Serial.println("Charge-cut: no two readings agree. Reporting error.");
+  return -1.0;
 }
 
 // Function to measure water level and compute percentage
 uint8_t measureAndCalculatePercentage() {
-  VextON();
-  float distance = readDistance();
-  VextOFF();
+  float distance = measureWithChargeCut();
 
   uint8_t percentage = 0;
 
@@ -375,6 +411,9 @@ uint8_t measureAndCalculatePercentage() {
         Serial.println("Refill Confirmed!");
         isTankEmpty = false;
         lastValidDistance = distance;
+        distHistoryCount = 0;
+        rejectCount = 0;
+        pushHistory(distance);
         long calc_percentage =
             map(lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
         percentage = (uint8_t)constrain(calc_percentage, 0, 100);
@@ -384,10 +423,21 @@ uint8_t measureAndCalculatePercentage() {
         percentage = 0;
       }
     } else {
-      lastValidDistance = distance;
-      long calc_percentage =
-          map(lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
-      percentage = (uint8_t)constrain(calc_percentage, 0, 100);
+      if (distHistoryCount == 0 || fabs(distance - historyMedian()) <= JUMP_CM || rejectCount >= MAX_REJECTS) {
+        if (rejectCount >= MAX_REJECTS) {
+          Serial.println("Level moved for several cycles. Re-baselining to new readings.");
+          distHistoryCount = 0;
+        }
+        rejectCount = 0;
+        pushHistory(distance);
+        lastValidDistance = historyMean();
+        long calc_percentage = map((long)lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
+        percentage = (uint8_t)constrain(calc_percentage, 0, 100);
+      } else {
+        rejectCount++;
+        Serial.println("Reading far from trend. Sending last value, re-measure next cycle.");
+        percentage = lastPercentage;
+      }
       refillConfirmationCount = 0;
     }
   }
@@ -405,13 +455,12 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID,
   packet.senderID = tankID;
   packet.sourceNodeID = tankID;
   packet.value = percentage;
-  packet.battery = globalBatteryVoltage;
+  packet.battery = 0; // ไม่ได้วัดแบตเตอรี่บนบอร์ดนี้แล้ว
 
   uint8_t txBuffer[sizeof(LoRaPacket)];
   memcpy(txBuffer, &packet, sizeof(LoRaPacket));
 
-  Serial.printf("Sending Data: TankID=%d, %=%d, Bat=%.2fV\n", tankID,
-                percentage, globalBatteryVoltage);
+  Serial.printf("Sending Data: TankID=%d, %=%d\n", tankID, percentage);
 
   LT.startWriteSXBuffer(0);
   for (int i = 0; i < sizeof(LoRaPacket); i++) {
@@ -431,19 +480,11 @@ void setup() {
 
   pinMode(TRIGGER_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
+  pinMode(CHARGE_RELAY_PIN, OUTPUT);
+  digitalWrite(CHARGE_RELAY_PIN, CHARGE_ON_LEVEL); // charging allowed by default
   pinMode(PRG_BUTTON, INPUT_PULLUP);
-  pinMode(ADC_BATTERY_CTRL_PIN, OUTPUT);
-#if HELTEC_BATTERY_IS_V3_2
-  digitalWrite(ADC_BATTERY_CTRL_PIN, HIGH);
-#else
-  digitalWrite(ADC_BATTERY_CTRL_PIN, LOW);
-#endif
 
   VextOFF();
-  analogSetPinAttenuation(ADC_BATTERY_PIN, ADC_11db);
-
-  globalBatteryVoltage = readBatteryVoltage();
-  Serial.printf("Initial Battery: %.2fV\n", globalBatteryVoltage);
 
   if (!initLoRa()) {
     Serial.println("Critical Error: LoRa initialization failed.");
@@ -500,7 +541,10 @@ void loop() {
       // เช็คเฉพาะ receiverID เพราะ field นี้ถูก Repeater เขียนใหม่ตอน forward เท่านั้น
       if (packet.messageType == MSG_TYPE_POLL_REQ && packet.receiverID == 4) {
         Serial.println("Received POLL_REQ for Node 4 (ThamYai). Measuring...");
-        globalBatteryVoltage = readBatteryVoltage();
+        if (packet.battery >= 0) {
+          clockSecondOfDay = packet.battery;
+          clockSetMillis = millis();
+        }
         uint8_t pct = measureAndCalculatePercentage();
         delay(50);
         sendData(MESSAGE_TYPE, REPEATER_NODE, 4, pct);
