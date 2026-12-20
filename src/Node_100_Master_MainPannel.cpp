@@ -76,8 +76,6 @@ volatile bool internetConnected = false;  // กำหนดค่าเริ�
 
 // ==== System Timing Constants ====
 const unsigned long RECOVERY_GRACE_PERIOD = 900000; // 15 นาที (งดแจ้งเตือนราย Node หลัง Repeater ฟื้น)
-const float BATTERY_LOW_THRESHOLD = 2.40;           // แจ้งเตือนเมื่อแบตเตอรี่ต่ำกว่า 2.4V
-const float BATTERY_RECOVER_THRESHOLD = 3.50;        // ต้องขึ้นเกิน 3.5V ก่อนถึงจะถือว่ากลับมาปกติ (กันแจ้งเตือนรัวๆ ที่ค่าแกว่งใกล้ threshold)
 
 // ==== LINE Messaging API Settings ====
 const char* LINE_ACCESS_TOKEN = LINE_CHANNEL_ACCESS_TOKEN;
@@ -311,15 +309,15 @@ SX126XLT LT;
 
 // การตั้งค่า Node ทั้งหมดในระบบ (เพิ่ม Node 8, 9, 10 ได้ที่นี่)
 Node nodes[] = { // กำหนด Node ทั้งหมดในระบบ
-    {1, "JD",       "JD",       50, RELAY_PIN_1, MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {2, "PhraNon",  "PhraNon",  50, RELAY_PIN_2, MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {3, "Plastic",  "Plastic",  10, 0,           MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {4, "ThamYai",  "ThamYai",  50, RELAY_PIN_3, MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {5, "RongPui",  "RongPui",  50, RELAY_PIN_4, MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {6, "TaiFa",    "TaiFa",    10, 0,           MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {7, "KhonPD",   "KhonPD",   10, 0,           MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {8, "SuanMM",   "SuanMM",   10, 0,           MSG_TYPE_WATER, -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0},
-    {20, "NongPog", "NongPog",  0,  0,           MSG_TYPE_SPD,   -1, 0, 0.0, STATE_NORMAL, STATE_NORMAL, 0, false, 0}
+    {1, "JD",       "JD",       50, RELAY_PIN_1, MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {2, "PhraNon",  "PhraNon",  50, RELAY_PIN_2, MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {3, "Plastic",  "Plastic",  10, 0,           MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {4, "ThamYai",  "ThamYai",  50, RELAY_PIN_3, MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {5, "RongPui",  "RongPui",  50, RELAY_PIN_4, MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {6, "TaiFa",    "TaiFa",    10, 0,           MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {7, "KhonPD",   "KhonPD",   10, 0,           MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {8, "SuanMM",   "SuanMM",   10, 0,           MSG_TYPE_WATER, -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0},
+    {20, "NongPog", "NongPog",  0,  0,           MSG_TYPE_SPD,   -1, 0, STATE_NORMAL, STATE_NORMAL, 0, 0}
     // สามารถเพิ่ม Node ใหม่ได้ที่นี่ เช่น {9, "Tank9", "Tank9", 50, 0, MSG_TYPE_WATER, 0, 0, STATE_NORMAL, STATE_NORMAL, 0, false}
 };
 
@@ -486,7 +484,6 @@ void processReceivedPacket(const LoRaPacket &packet) {
     Serial.print("RX Data -> MessageType: "); Serial.println(packet.messageType);
     Serial.print("nodeID: "); Serial.println(packet.sourceNodeID);
     Serial.print("Value: "); Serial.println(packet.value);
-    Serial.print("Battery: "); Serial.println(packet.battery);
 
     lastRepeaterSeen = millis();
 
@@ -494,22 +491,7 @@ void processReceivedPacket(const LoRaPacket &packet) {
         if (nodes[i].id == packet.sourceNodeID) {
             nodes[i].lastValue = (int)packet.value;
             nodes[i].lastSeen = millis();
-            nodes[i].battery = packet.battery; // บันทึกค่าแบตเตอรี่ที่ได้รับ
             nodes[i].commFailureCount = 0;
-
-            // แจ้งเตือนแบตเตอรี่ต่ำ (เฉพาะ ThamYai ID:4 และ RongPui ID:5) - ส่งครั้งเดียวจนกว่าแบตจะกลับมาปกติ
-            if ((nodes[i].id == 4 || nodes[i].id == 5) &&
-                nodes[i].battery > 0 &&
-                nodes[i].battery < BATTERY_LOW_THRESHOLD &&
-                !nodes[i].batteryAlertSent) {
-                sendAdminMessage("แจ้งเตือน: DataNode " + nodes[i].name + " แบตเตอรี่ต่ำ (" + String(nodes[i].battery, 2) + "V)");
-                nodes[i].batteryAlertSent = true;
-            } else if ((nodes[i].id == 4 || nodes[i].id == 5) &&
-                       nodes[i].battery >= BATTERY_RECOVER_THRESHOLD &&
-                       nodes[i].batteryAlertSent) {
-                sendAdminMessage("แจ้งเตือน: DataNode " + nodes[i].name + " แบตเตอรี่กลับมาปกติ (" + String(nodes[i].battery, 2) + "V)");
-                nodes[i].batteryAlertSent = false;
-            }
 
             // กรณีกลับมาทำงานปกติหลังจาก Comm Error
             if (nodes[i].commState == STATE_COMM_ERROR) {
@@ -577,7 +559,11 @@ bool pollSingleNode(int nodeIdx) {
     pollPacket.senderID = 100;    // จาก Master
     pollPacket.sourceNodeID = targetID; // ระบุ Node ปลายทางที่ต้องการให้อ่านค่า
     pollPacket.value = 0;
-    pollPacket.battery = 0.0;
+    // battery field ใน POLL_REQ ใช้ส่งเวลาปัจจุบัน (วินาทีนับจากเที่ยงคืนตามเวลาไทย, -1 = ยังไม่ sync NTP)
+    time_t nowTime = time(nullptr);
+    struct tm localTm;
+    localtime_r(&nowTime, &localTm);
+    pollPacket.battery = nowTime > 1700000000 ? (float)(localTm.tm_hour * 3600 + localTm.tm_min * 60 + localTm.tm_sec) : -1.0f;
 
     uint8_t txBuffer[sizeof(LoRaPacket)];
     memcpy(txBuffer, &pollPacket, sizeof(LoRaPacket));
@@ -1213,18 +1199,11 @@ void sendMQTTData() {
     // วน Loop ส่งข้อมูลของทุก Node ขึ้น MQTT ตาม topic ที่กำหนดใน Struct
     for (int i = 0; i < numNodes; i++) {
         if (nodes[i].commState == STATE_COMM_ERROR) {
-            // หากเกิดข้อผิดพลาดในการสื่อสาร ให้ส่งค่า -1 และแบตเตอรี่ 0.00 เพื่อแจ้งแอปมือถือ
+            // หากเกิดข้อผิดพลาดในการสื่อสาร ให้ส่งค่า -1 เพื่อแจ้งแอปมือถือ
             publishMessage(nodes[i].mqttTopic, "-1", true);
-            String batTopic = String(nodes[i].mqttTopic) + "/battery";
-            publishMessage(batTopic.c_str(), "0.00", true);
         } else {
             // ส่งเฉพาะค่าล่าสุดที่มีในสถานะปกติ
             publishMessage(nodes[i].mqttTopic, String(nodes[i].lastValue), true);
-            // ส่งค่าแบตเตอรี่ขึ้น MQTT (เฉพาะ Node 4 และ 5 ที่มีแบตเตอรี่จริง)
-            if (nodes[i].id == 4 || nodes[i].id == 5) {
-                String batTopic = String(nodes[i].mqttTopic) + "/battery";
-                publishMessage(batTopic.c_str(), String(nodes[i].battery, 2), true);
-            }
         }
 
         if (nodeToRepeaterRssi[i] != -127) {

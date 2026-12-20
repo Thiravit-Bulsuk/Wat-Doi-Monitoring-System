@@ -46,11 +46,9 @@ struct Node {
     // สถานะภายใน (ใช้จัดการ Notification)
     volatile int lastValue;
     volatile unsigned long lastSeen;
-    volatile float battery;         // เพิ่มฟิลด์เก็บค่าแรงดันแบตเตอรี่
     volatile AlertState alertState; // สถานะแจ้งเตือน (Normal / Alert)
     volatile AlertState commState;  // สถานะการสื่อสาร (Normal / Error)
     volatile int lowCount;      // ตัวนับสำหรับ Debounce
-    volatile bool batteryAlertSent; // กันแจ้งเตือนแบตเตอรี่ต่ำซ้ำๆ (ส่งครั้งเดียวจนกว่าแบตจะกลับมาปกติ)
     volatile uint8_t commFailureCount; // จำนวนรอบ Poll ที่ไม่ตอบติดต่อกัน
 };
 
