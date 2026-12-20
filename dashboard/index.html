@@ -48,8 +48,7 @@
     .nodes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
     .node { min-height: 330px; padding: 18px 18px 20px; position: relative; overflow: hidden; }
     .node.spd { grid-column: 1 / -1; aspect-ratio: auto; min-height: 170px; }
-    .battery-card { grid-column: span 2; aspect-ratio: auto; min-height: 118px; padding: 18px; }
-    .battery-card .voltage { color: var(--green); font-size: 36px; margin-top: 14px; }
+    
     .node::after { content: ""; position: absolute; inset: auto -30px -52px auto; width: 130px; height: 130px; border: 1px solid rgba(141, 201, 167, .13); border-radius: 50%; }
     .node-top { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
     .node-name { font-size: 20px; }
@@ -146,7 +145,7 @@
     .cmd-btn.danger:hover:not(:disabled) { border-color: var(--red); }
     .cmd-btn:disabled { opacity: .4; cursor: not-allowed; }
     .cmd-status { color: var(--muted); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 10px; min-height: 14px; }
-    @media (max-width: 1050px) { .nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .battery-card { grid-column: span 1; } .summary { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 1050px) { .nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .summary { grid-template-columns: repeat(2, 1fr); } }
     @media (orientation: landscape) and (max-height: 500px) {
       .chart-modal { padding: 6px; }
       .chart-box { max-height: calc(100dvh - 12px); padding: 8px 12px; }
@@ -159,7 +158,7 @@
       .chart-svg { height: 190px; }
       .chart-stats { margin-top: 4px; min-height: 14px; }
     }
-    @media (max-width: 720px) { .shell { padding: 22px 16px 34px; } header { align-items: start; flex-direction: column; } .summary, .bottom { grid-template-columns: 1fr; } .node { padding: 12px 10px 14px; display: flex; flex-direction: column; gap: 0; aspect-ratio: auto; min-height: 228px; } .battery-card { grid-column: span 1; min-height: 104px; } .battery-card .voltage { font-size: 26px; } .node-name { font-size: 16px; } .node-id, .state, .meta { font-size: 9px; } .unit { font-size: 9px; } .meter { --ring-gap: 16px; width: min(120px, 62%); margin: 14px auto 8px; transform: translateY(-2px); } .meter::after { width: calc(100% - var(--ring-gap)); } .reading { gap: 0; margin-top: 0; padding-bottom: 12px; justify-content: flex-start; align-items: flex-start; flex-direction: row; min-height: auto; width: 100%; } .percent { font-size: 30px; line-height: 1; margin-left: 4px; } .unit { margin-left: 6px; align-self: center; } .meta { margin-top: auto; padding-top: 9px; } .summary-card { min-height: 88px; } }
+    @media (max-width: 720px) { .shell { padding: 22px 16px 34px; } header { align-items: start; flex-direction: column; } .summary, .bottom { grid-template-columns: 1fr; } .node { padding: 12px 10px 14px; display: flex; flex-direction: column; gap: 0; aspect-ratio: auto; min-height: 228px; } .node-name { font-size: 16px; } .node-id, .state, .meta { font-size: 9px; } .unit { font-size: 9px; } .meter { --ring-gap: 16px; width: min(120px, 62%); margin: 14px auto 8px; transform: translateY(-2px); } .meter::after { width: calc(100% - var(--ring-gap)); } .reading { gap: 0; margin-top: 0; padding-bottom: 12px; justify-content: flex-start; align-items: flex-start; flex-direction: row; min-height: auto; width: 100%; } .percent { font-size: 30px; line-height: 1; margin-left: 4px; } .unit { margin-left: 6px; align-self: center; } .meta { margin-top: auto; padding-top: 9px; } .summary-card { min-height: 88px; } }
   </style>
 </head>
 <body class="loading">
@@ -194,7 +193,7 @@
 
     <section class="bottom">
       <div class="panel"><div class="section-head"><h2>Recent events</h2><span class="section-note">SYSTEM LOG / 3 DAYS</span></div><div class="timeline" id="events"></div></div>
-      <div class="panel"><div class="section-head"><h2>System status</h2><span class="section-note">MASTER 100</span></div><div class="system-list"><div class="system-row"><span>MQTT connection</span><span id="mqttStatus">WAITING</span></div><div class="system-row"><span>Notification service</span><span class="control"><span id="notificationStatus">WAITING</span><label class="switch"><input id="notificationSwitch" type="checkbox" disabled><span class="slider"></span></label></span></div><div class="system-row"><span>Data freshness</span><span id="freshnessStatus">WAITING</span></div><div class="system-row"><span>Battery nodes</span><span>2 monitored</span></div></div><div class="command-row"><button class="cmd-btn" data-cmd="request_data">Request data</button><button class="cmd-btn" data-cmd="reset_notification">Reset notification</button><button class="cmd-btn danger" data-cmd="reset_system">Reset system</button></div><div class="cmd-status" id="cmdStatus"></div></div>
+      <div class="panel"><div class="section-head"><h2>System status</h2><span class="section-note">MASTER 100</span></div><div class="system-list"><div class="system-row"><span>MQTT connection</span><span id="mqttStatus">WAITING</span></div><div class="system-row"><span>Notification service</span><span class="control"><span id="notificationStatus">WAITING</span><label class="switch"><input id="notificationSwitch" type="checkbox" disabled><span class="slider"></span></label></span></div><div class="system-row"><span>Data freshness</span><span id="freshnessStatus">WAITING</span></div></div><div class="command-row"><button class="cmd-btn" data-cmd="request_data">Request data</button><button class="cmd-btn" data-cmd="reset_notification">Reset notification</button><button class="cmd-btn danger" data-cmd="reset_system">Reset system</button></div><div class="cmd-status" id="cmdStatus"></div></div>
     </section>
     <footer>Wat Doi Monitoring System · <span id="updatedAt">Waiting for live data</span></footer>
   </main>
@@ -216,7 +215,6 @@
   <script>
     const nodeEl = document.querySelector('#nodes');
     const notificationSwitch = document.querySelector('#notificationSwitch');
-    const batteryCard = (label, id) => `<article class="node battery-card"><span class="label">${label}</span><span class="big voltage" id="${id}">-- V</span></article>`;
     let hasInitialLoad = false;
     let commandBusy = false;
 
@@ -275,18 +273,11 @@
         return false;
       }
 
-      return data.nodes.every((node) => {
-        const valueReady = node.updatedAt !== null && node.updatedAt !== undefined;
-        const batteryReady = node.battery === true ? node.batteryValue !== null && node.batteryValue !== undefined : true;
-        return valueReady && batteryReady;
-      });
+      return data.nodes.every((node) => node.updatedAt !== null && node.updatedAt !== undefined);
     }
 
     function renderLoadingNodes() {
-      const skeletonCards = Array.from({ length: 5 }, (_, index) => {
-        if (index === 4) {
-          return '<article class="node battery-card" style="opacity:0.7"><span class="label">Loading battery</span><span class="big voltage">-- V</span></article>';
-        }
+      const skeletonCards = Array.from({ length: 4 }, () => {
         return '<article class="node" style="opacity:0.7"><div class="node-top"><div><div class="node-name">Loading</div><div class="node-id">NODE --</div></div><div class="state good">LOADING</div></div><div class="meter" style="--level:0; background: conic-gradient(#2b3235 100%, #293033 0);"><span>--</span></div><div class="reading"><span class="percent good">--%</span><span class="unit">water level</span></div><div class="meta"><span>Polling mode</span><span>wait...</span></div></article>';
       }).join('');
       nodeEl.innerHTML = skeletonCards;
@@ -299,12 +290,11 @@
         const meter = value === null ? '' : `<div class="meter ${state === 'low' ? 'low' : ''}" style="--level:${value}"><span>${value}%</span></div>`;
         return `<article class="node" data-node="${topic}" title="ดูกราฟระดับน้ำ"><div class="node-top"><div><div class="node-name">${name}</div><div class="node-id">NODE ${id}</div></div><div class="state ${state === 'low' ? 'warn' : 'good'}">${state.toUpperCase()}</div></div>${meter}<div class="reading"><span class="percent ${state === 'low' ? 'warn' : 'good'}">${label}</span><span class="unit">water level</span></div><div class="meta"><span>Polling mode</span><span class="node-hint">แตะดูกราฟ ›</span></div></article>`;
       }).join('');
-      const batteryCards = batteryCard('ThamYai battery', 'thamYaiBattery') + batteryCard('RongPui battery', 'rongPuiBattery');
       const spdCards = nodes.filter(node => node.kind === 'spd').map(({ name, id, value }) => {
         const label = value === 0 ? 'SPD OK' : 'SPD ALERT';
         return `<article class="node spd"><div class="node-top"><div><div class="node-name">${name}</div><div class="node-id">NODE ${id}</div></div><div class="state good">SPD</div></div><div class="reading"><span class="percent good">${label}</span><span class="unit">protection status</span></div><div class="meta"><span>Polling mode</span><span>3 min cycle</span></div></article>`;
       }).join('');
-      nodeEl.innerHTML = waterCards + batteryCards + spdCards;
+      nodeEl.innerHTML = waterCards + spdCards;
     }
 
     renderLoadingNodes();
@@ -327,10 +317,6 @@
         document.querySelector('#responding').textContent = `${data.system.responding} / ${data.system.total}`;
         document.querySelector('#lastUpdate').textContent = data.system.lastUpdate || '--';
         document.querySelector('#alertCount').textContent = `${data.system.alertCount} active`;
-        const thamYai = data.nodes.find((node) => node.topic === 'ThamYai');
-        const rongPui = data.nodes.find((node) => node.topic === 'RongPui');
-        document.querySelector('#thamYaiBattery').textContent = thamYai?.batteryValue === null || thamYai?.batteryValue === undefined ? '-- V' : `${Number(thamYai.batteryValue).toFixed(2)} V`;
-        document.querySelector('#rongPuiBattery').textContent = rongPui?.batteryValue === null || rongPui?.batteryValue === undefined ? '-- V' : `${Number(rongPui.batteryValue).toFixed(2)} V`;
         document.querySelector('#repeaterLink').textContent = data.system.repeaterLink.toUpperCase();
         document.querySelector('#mqttStatus').textContent = data.system.mqttConnected ? 'CONNECTED' : 'OFFLINE';
         document.querySelector('#notificationStatus').textContent = data.system.notificationEnabled === null ? 'UNKNOWN' : data.system.notificationEnabled ? 'ENABLED' : 'DISABLED';

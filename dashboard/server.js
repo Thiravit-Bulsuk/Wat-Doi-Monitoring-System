@@ -18,8 +18,8 @@ const nodeDefinitions = [
   { topic: 'JD', name: 'JD', id: 1, kind: 'water', threshold: 50 },
   { topic: 'PhraNon', name: 'PhraNon', id: 2, kind: 'water', threshold: 50 },
   { topic: 'Plastic', name: 'Plastic', id: 3, kind: 'water', threshold: 10 },
-  { topic: 'ThamYai', name: 'ThamYai', id: 4, kind: 'water', threshold: 50, battery: true },
-  { topic: 'RongPui', name: 'RongPui', id: 5, kind: 'water', threshold: 50, battery: true },
+  { topic: 'ThamYai', name: 'ThamYai', id: 4, kind: 'water', threshold: 50 },
+  { topic: 'RongPui', name: 'RongPui', id: 5, kind: 'water', threshold: 50 },
   { topic: 'TaiFa', name: 'TaiFa', id: 6, kind: 'water', threshold: 10 },
   { topic: 'KhonPD', name: 'KhonPD', id: 7, kind: 'water', threshold: 10 },
   { topic: 'SuanMM', name: 'SuanMM', id: 8, kind: 'water', threshold: 10 },
@@ -32,7 +32,7 @@ const state = {
   lastHistoryAt: null,
   notificationEnabled: null,
   mqttConnected: false,
-  nodes: new Map(nodeDefinitions.map((node) => [node.topic, { ...node, value: null, batteryValue: null, linkQuality: null, updatedAt: null, error: false }])),
+  nodes: new Map(nodeDefinitions.map((node) => [node.topic, { ...node, value: null, linkQuality: null, updatedAt: null, error: false }])),
   events: []
 };
 
@@ -91,7 +91,7 @@ const mqttClient = mqtt.connect(mqttUrl, mqttOptions());
 mqttClient.on('connect', () => {
   state.mqttConnected = true;
   // EMQX Serverless allows only 10 subscriptions per client, so use wildcards; unknown topics are ignored below.
-  mqttClient.subscribe(['+', '+/battery', 'link_quality/+'], (error) => {
+  mqttClient.subscribe(['+', 'link_quality/+'], (error) => {
     if (error) recordEvent('MQTT subscribe error', error.message);
   });
   recordEvent('MQTT gateway connected', 'Subscribed to monitoring topics');
@@ -112,10 +112,7 @@ mqttClient.on('message', (topic, payload) => {
     const linkQuality = parseLinkQuality(payload);
     if (node && linkQuality) node.linkQuality = linkQuality;
   }
-  else if (topic.endsWith('/battery')) {
-    const node = state.nodes.get(topic.slice(0, -8));
-    if (node) node.batteryValue = value;
-  } else {
+  else {
     const node = state.nodes.get(topic);
     if (node) {
       node.value = value;
