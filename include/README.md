@@ -95,7 +95,7 @@ graph TD
 | **6** | **TaiFa (ท้ายฝาย)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **7** | **KhonPD (ขอนผาดำ)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **8** | **SuanMM (สวน ม.ม.)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **20** | **NongPog (หนองป๊อก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection |
+| **20** | **NongPog (หนองพอก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection |
 | **101** | **Repeater** | - | ไฟหลวง (AC Continuous) | - | ทวนสัญญาณ 2 ทิศทาง (Downlink/Uplink) |
 | **100** | **Master Panel** | 4x Relays + OLED + WiFi | ไฟหลวง (AC Continuous) | - | ศูนย์ควบคุม, แสดงผล, LINE & MQTT Gateway |
 

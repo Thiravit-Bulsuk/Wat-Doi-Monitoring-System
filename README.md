@@ -111,7 +111,7 @@ graph TD
 | **6** | **TaiFa (ท้ายฝาย)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **7** | **KhonPD (ขอนผาดำ)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **8** | **SuanMM (สวน ม.ม.)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **20** | **NongPog (หนองป๊อก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection + ควบคุมรีเลย์ปั๊มน้ำตามตารางเวลา |
+| **20** | **NongPog (หนองพอก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection + ควบคุมรีเลย์ปั๊มน้ำตามตารางเวลา |
 | **101** | **Repeater** | - | ไฟหลวง (AC Continuous) | - | ทวนสัญญาณ 2 ทิศทาง (Downlink/Uplink) |
 | **100** | **Master Panel** | 4x Relays + OLED + WiFi | ไฟหลวง (AC Continuous) | - | ศูนย์ควบคุม, แสดงผล, LINE & MQTT Gateway |
 
@@ -213,7 +213,7 @@ graph TD
 | `node_6_taifa` | `Node_06_TaiFa.cpp` | Data Node 6 (ท้ายฝาย) |
 | `node_7_khonpd` | `Node_07_KhonPD.cpp` | Data Node 7 (ขอนผาดำ) |
 | `node_8_suanmm` | `Node_08_SuanMM.cpp` | Data Node 8 (สวน ม.ม.) |
-| `node_20_nongpog` | `Node_20_SPD_NongPog.cpp` | SPD Node 20 (หนองป๊อก) |
+| `node_20_nongpog` | `Node_20_SPD_NongPog.cpp` | SPD Node 20 (หนองพอก) |
 | `repeater_node_101` | `Node_101_Repeater.cpp` | Repeater 101 |
 | `master_node_100` | `Node_100_Master_MainPannel.cpp` | Master Panel 100 |
 | `node_test_jd_nosensor` | `Node_Test_JD_NoSensor.cpp` | ทดสอบ Node 1 โดยไม่มีเซ็นเซอร์ (extends `node_1_jd`) |
