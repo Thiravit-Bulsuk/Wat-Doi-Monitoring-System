@@ -1,5 +1,6 @@
 // Data Node 3 (ThamYai)
 #include "NodeConfig.h"
+#include "WaterLevelFilter.h"
 #include <Arduino.h>
 #include <HT_SSD1306Wire.h>
 #include <ProgramLT_Definitions.h>
@@ -72,51 +73,8 @@ void VextOFF() {
   Serial.println("Vext OFF");
 }
 
-// ตัวแปรสำหรับ Logic ใหม่ (Layer 2: Sanity Check)
-RTC_DATA_ATTR float lastValidDistance =
-    TANK_FULL_CM; // ใช้ RTC_DATA_ATTR เพื่อจำค่าตอน Deep Sleep
-RTC_DATA_ATTR bool isTankEmpty = false;
-RTC_DATA_ATTR int refillConfirmationCount = 0;
-const int REFILL_THRESHOLD = 3; // ต้องอ่านค่าได้กี่ครั้งถึงจะเชื่อว่าน้ำมาจริง
-
-const int HISTORY_SIZE = 5;   // จำนวนค่าที่ยอมรับแล้วล่าสุด ใช้เป็นแนวโน้มและค่าเกลี่ย
-const float JUMP_CM = 10.0;   // ค่าที่ห่างจากแนวโน้มเกินนี้ถือว่าผิดสังเกต
-const int MAX_REJECTS = 6;    // ปฏิเสธติดกันเกินนี้ = ระดับเปลี่ยนจริง รับค่าใหม่เป็นฐานใหม่
-RTC_DATA_ATTR float distHistory[HISTORY_SIZE];
-RTC_DATA_ATTR int distHistoryCount = 0;
-RTC_DATA_ATTR int rejectCount = 0;
-
-float historyMedian() {
-  float tmp[HISTORY_SIZE];
-  for (int i = 0; i < distHistoryCount; i++) tmp[i] = distHistory[i];
-  for (int i = 1; i < distHistoryCount; i++) {
-    float key = tmp[i];
-    int j = i - 1;
-    while (j >= 0 && tmp[j] > key) {
-      tmp[j + 1] = tmp[j];
-      j--;
-    }
-    tmp[j + 1] = key;
-  }
-  return tmp[distHistoryCount / 2];
-}
-
-float historyMean() {
-  float sum = 0;
-  for (int i = 0; i < distHistoryCount; i++) sum += distHistory[i];
-  return sum / distHistoryCount;
-}
-
-void pushHistory(float d) {
-  if (distHistoryCount == HISTORY_SIZE) {
-    for (int i = 1; i < HISTORY_SIZE; i++) distHistory[i - 1] = distHistory[i];
-    distHistoryCount--;
-  }
-  distHistory[distHistoryCount++] = d;
-}
-
-RTC_DATA_ATTR uint8_t lastPercentage =
-    100; // ใช้ RTC_DATA_ATTR เพื่อจำค่าตอน Deep Sleep
+// Anti-spike filter state (kept across software restarts, see WaterLevelFilter.h)
+RTC_DATA_ATTR WaterFilter tankFilter = {(float)TANK_FULL_CM, false, 0, {0}, 0, 0, 100};
 RTC_DATA_ATTR bool hasSentInitialZero =
     false; // ส่ง 0% ครั้งแรกเมื่อยังไม่มีประวัติ (ป้องกัน Comm Error)
 float readDistance(bool enforceSensorLimit = true);
@@ -157,8 +115,8 @@ void showStatus() {
   // แสดงสถานะระดับน้ำ
   bool assumeFull =
       d == DIST_TOO_CLOSE ||
-      (d < 0 && VALVE_OVERFLOW_MODE && !isTankEmpty &&
-       lastValidDistance <= (SENSOR_LIMIT_CM - 30));
+      (d < 0 && VALVE_OVERFLOW_MODE && !tankFilter.isTankEmpty &&
+       tankFilter.lastValidDistance <= (SENSOR_LIMIT_CM - 30));
   if (assumeFull) {
     display.drawString(64, 20, "100 % (Overflow)");
   } else if (d < 0) {
@@ -167,7 +125,7 @@ void showStatus() {
     long calc_percentage = map(d, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
     calc_percentage = constrain(calc_percentage, 0, 100);
     uint8_t percentage = (uint8_t)calc_percentage;
-    lastPercentage = percentage;
+    tankFilter.lastPercentage = percentage;
 
     float dist_m = d / 100.0; // แปลงเซนติเมตรเป็นเมตร
     
@@ -361,7 +319,6 @@ bool isChargeCutWindow() {
 float measureWithChargeCut() {
   const uint32_t CHARGE_CUT_SETTLE_MS = 1000;
   const int READINGS = 3;
-  const float AGREE_CM = 5.0;
 
   bool cut = isChargeCutWindow();
   if (cut) {
@@ -377,20 +334,9 @@ float measureWithChargeCut() {
 
   if (cut) digitalWrite(CHARGE_RELAY_PIN, CHARGE_ON_LEVEL);
 
-  for (int i = 0; i < READINGS; i++) {
-    if (readings[i] < 0) continue;
-    float sum = 0;
-    int agree = 0;
-    for (int j = 0; j < READINGS; j++) {
-      if (readings[j] >= 0 && fabs(readings[j] - readings[i]) <= AGREE_CM) {
-        sum += readings[j];
-        agree++;
-      }
-    }
-    if (agree >= 2) return sum / agree;
-  }
-  Serial.println("Charge-cut: no two readings agree. Reporting error.");
-  return -1.0;
+  float agreed = agreedDistance(readings, READINGS);
+  if (agreed < 0) Serial.println("Charge-cut: no two readings agree. Reporting error.");
+  return agreed;
 }
 
 // Function to measure water level and compute percentage
@@ -399,31 +345,33 @@ uint8_t measureAndCalculatePercentage() {
   float distance = measureWithChargeCut();
   VextOFF();
 
-  uint8_t percentage = 0;
-
   // Layer 2: Sanity Check & History
   if (distance == DIST_TOO_CLOSE) {
     Serial.println("Water within sensor blind zone (overflow). Reporting 100%.");
-    percentage = 100;
-    isTankEmpty = false;
-    lastValidDistance = TANK_FULL_CM;
+    tankFilter.isTankEmpty = false;
+    tankFilter.lastValidDistance = TANK_FULL_CM;
     hasSentInitialZero = true;
-    refillConfirmationCount = 0;
-  } else if (distance < 0) {
+    tankFilter.refillCount = 0;
+    tankFilter.lastPercentage = 100;
+    return 100;
+  }
+
+  if (distance < 0) {
     Serial.println("Result: Error (-1)");
-    if (isTankEmpty) {
+    uint8_t percentage = 0;
+    if (tankFilter.isTankEmpty) {
       Serial.println("Previously marked empty — keep sending 0%.");
       percentage = 0;
-    } else if (!hasSentInitialZero && lastValidDistance == TANK_FULL_CM) {
+    } else if (!hasSentInitialZero && tankFilter.lastValidDistance == TANK_FULL_CM) {
       // อ่านครั้งแรกไม่ได้และยังไม่มีประวัติ มักเกิดจาก Blind Spot ตอนน้ำเต็ม (sensor
       // อยู่ใกล้น้ำเกินไป) เหมือน PhraNon
       Serial.println("No history and first read error (likely blind spot - "
                      "tank full). Sending initial 100%.");
       percentage = 100;
       hasSentInitialZero = true;
-    } else if (lastValidDistance > (SENSOR_LIMIT_CM - 30)) {
+    } else if (tankFilter.lastValidDistance > (SENSOR_LIMIT_CM - 30)) {
       Serial.println("Water below sensor range (> 3.6m). Reporting 0%.");
-      isTankEmpty = true;
+      tankFilter.isTankEmpty = true;
       percentage = 0;
     } else if (VALVE_OVERFLOW_MODE) {
       Serial.println("Valve overflow mode: read error with non-empty history. "
@@ -431,56 +379,14 @@ uint8_t measureAndCalculatePercentage() {
       percentage = 100;
     } else {
       Serial.println("History says Full. Using last valid percentage.");
-      percentage = lastPercentage;
+      percentage = tankFilter.lastPercentage;
     }
-    refillConfirmationCount = 0;
-  } else {
-    Serial.print("Result: Valid (");
-    Serial.print(distance);
-    Serial.println(" cm)");
-
-    if (isTankEmpty) {
-      refillConfirmationCount++;
-      Serial.print("Potential Refill Detected. Count: ");
-      Serial.println(refillConfirmationCount);
-
-      if (refillConfirmationCount >= REFILL_THRESHOLD) {
-        Serial.println("Refill Confirmed!");
-        isTankEmpty = false;
-        lastValidDistance = distance;
-        distHistoryCount = 0;
-        rejectCount = 0;
-        pushHistory(distance);
-        long calc_percentage =
-            map(lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
-        percentage = (uint8_t)constrain(calc_percentage, 0, 100);
-        refillConfirmationCount = 0;
-      } else {
-        Serial.println("Waiting for confirmation...");
-        percentage = 0;
-      }
-    } else {
-      if (distHistoryCount == 0 || fabs(distance - historyMedian()) <= JUMP_CM || rejectCount >= MAX_REJECTS) {
-        if (rejectCount >= MAX_REJECTS) {
-          Serial.println("Level moved for several cycles. Re-baselining to new readings.");
-          distHistoryCount = 0;
-        }
-        rejectCount = 0;
-        pushHistory(distance);
-        lastValidDistance = historyMean();
-        long calc_percentage = map((long)lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
-        percentage = (uint8_t)constrain(calc_percentage, 0, 100);
-      } else {
-        rejectCount++;
-        Serial.println("Reading far from trend. Sending last value, re-measure next cycle.");
-        percentage = lastPercentage;
-      }
-      refillConfirmationCount = 0;
-    }
+    tankFilter.refillCount = 0;
+    tankFilter.lastPercentage = percentage;
+    return percentage;
   }
 
-  lastPercentage = percentage;
-  return percentage;
+  return applyWaterFilter(tankFilter, distance, TANK_FULL_CM, TANK_EMPTY_CM);
 }
 
 // Function to send data
