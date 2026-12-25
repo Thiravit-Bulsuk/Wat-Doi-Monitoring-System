@@ -5,6 +5,7 @@
 #include <ProgramLT_Definitions.h>
 #include <esp_sleep.h>
 #include "NodeConfig.h"
+#include "WaterLevelFilter.h"
 #include "Arduino.h"
 
 // Define LoRa settings
@@ -55,18 +56,8 @@ void VextOFF() {
   Serial.println("Vext OFF");
 }
 
-// Logic สำหรับความต่อเนื่องของข้อมูล (Layer 2: Sanity Check)
-RTC_DATA_ATTR float lastValidDistance = TANK_FULL_CM; 
-RTC_DATA_ATTR bool isTankEmpty = false;       
-RTC_DATA_ATTR int refillConfirmationCount = 0; 
-const int REFILL_THRESHOLD = 3;  
-
-const float EMA_ALPHA = 0.3;          // ยิ่งน้อยยิ่งลื่น แต่ตอบสนองช้า
-const float MAX_STEP_CM = 10.0;       // การเปลี่ยนแปลงต่อรอบที่ยอมรับได้โดยไม่ต้องยืนยัน
-const int SPIKE_THRESHOLD = 2;        // จำนวนรอบที่ต้องยืนยันการเปลี่ยนแปลงใหญ่
-RTC_DATA_ATTR int spikeConfirmationCount = 0;
-
-RTC_DATA_ATTR uint8_t lastPercentage = 100; 
+// Anti-spike filter state (kept across software restarts)
+RTC_DATA_ATTR WaterFilter tankFilter = {(float)TANK_FULL_CM, false, 0, {0}, 0, 0, 100};
 
 // Forward declaration
 float readDistance();
@@ -200,45 +191,10 @@ float readDistance() {
 // Function to measure water level and compute percentage
 uint8_t measureAndCalculatePercentage() {
     VextON();
-    float distance = readDistance();
+    float readings[3];
+    for (int i = 0; i < 3; i++) readings[i] = readDistance();
     VextOFF();
-
-    uint8_t percentage = 0;
-
-    if (distance < 0) {
-        if (lastValidDistance > (TANK_EMPTY_CM - 20)) {
-            isTankEmpty = true;
-            percentage = 0;
-        } else {
-            percentage = lastPercentage;
-        }
-        refillConfirmationCount = 0;
-    } else {
-        if (isTankEmpty) {
-            if (++refillConfirmationCount >= REFILL_THRESHOLD) {
-                isTankEmpty = false;
-                lastValidDistance = distance;
-                long p = map(lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
-                percentage = (uint8_t)constrain(p, 0, 100);
-                refillConfirmationCount = 0;
-            } else {
-                percentage = 0;
-            }
-        } else {
-            if (spikeConfirmationCount < SPIKE_THRESHOLD && fabs(distance - lastValidDistance) > MAX_STEP_CM) {
-                spikeConfirmationCount++;
-                percentage = lastPercentage;
-            } else {
-                spikeConfirmationCount = 0;
-                lastValidDistance = EMA_ALPHA * distance + (1.0 - EMA_ALPHA) * lastValidDistance;
-                long p = map((long)lastValidDistance, TANK_FULL_CM, TANK_EMPTY_CM, 100, 0);
-                percentage = (uint8_t)constrain(p, 0, 100);
-            }
-            refillConfirmationCount = 0;
-        }
-    }
-    lastPercentage = percentage;
-    return percentage;
+    return applyWaterFilter(tankFilter, agreedDistance(readings, 3), TANK_FULL_CM, TANK_EMPTY_CM);
 }
 
 uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID, uint8_t percentage) {
