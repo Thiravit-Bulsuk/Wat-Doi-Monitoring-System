@@ -17,6 +17,11 @@
 // Define SPD status pin
 #define SPD_PIN 4
 
+// Relay that switches the water pump on during fixed time windows (in parallel with the solar switch)
+#define PUMP_RELAY_PIN 5
+#define PUMP_RELAY_ON_LEVEL LOW
+#define PUMP_RELAY_OFF_LEVEL HIGH
+
 // Configuration for SPD Type
 #define SPD_IS_NC true // ตั้งเป็น true ถ้าเปลี่ยนอุปกรณ์เป็นแบบ NC (Normally Closed) เพื่อความปลอดภัย (Fail-Safe)
 
@@ -52,6 +57,31 @@ void VextOFF() {
 
 // Forward declaration
 bool readSPDStatus();
+
+// Clock from the master (seconds since midnight, Bangkok time). -1 = unknown.
+float clockSecondOfDay = -1.0f;
+unsigned long clockSetMillis = 0;
+
+// Pump relay runs 05:00-09:30 and 15:00-18:00. Outside these windows (and while the time is unknown)
+// the relay stays off and the solar switch controls the pump alone.
+bool isPumpWindow() {
+    if (clockSecondOfDay < 0) return false;
+    unsigned long elapsed = (millis() - clockSetMillis) / 1000;
+    long now = ((long)clockSecondOfDay + (long)elapsed) % 86400;
+    return (now >= 5 * 3600 && now < 9 * 3600 + 1800) ||
+           (now >= 15 * 3600 && now < 18 * 3600);
+}
+
+// Drive the pump relay from the current schedule; logs only on state change.
+void updatePumpRelay() {
+    static bool lastOn = false;
+    bool on = isPumpWindow();
+    if (on != lastOn) {
+        Serial.printf("Pump relay %s\n", on ? "ON (schedule window)" : "OFF");
+        lastOn = on;
+    }
+    digitalWrite(PUMP_RELAY_PIN, on ? PUMP_RELAY_ON_LEVEL : PUMP_RELAY_OFF_LEVEL);
+}
 
 // Function to display status on OLED when button is pressed
 void showStatus() {
@@ -150,6 +180,8 @@ void setup() {
 
     pinMode(PRG_BUTTON, INPUT_PULLUP);
     pinMode(SPD_PIN, INPUT_PULLUP);
+    pinMode(PUMP_RELAY_PIN, OUTPUT);
+    digitalWrite(PUMP_RELAY_PIN, PUMP_RELAY_OFF_LEVEL); // off until the master sends a valid clock
     
     VextOFF();
 
@@ -170,8 +202,9 @@ void loop() {
         ESP.restart();
     }
 
-    // Listen for Master poll requests
-    int packetSize = LT.receiveSXBuffer(0, 0, WAIT_RX);
+    // 1 s receive window so the schedule is checked even when no poll arrives
+    int packetSize = LT.receiveSXBuffer(0, 1000, WAIT_RX);
+    updatePumpRelay();
     if (packetSize > 0) {
         if (packetSize == sizeof(LoRaPacket) || packetSize == (sizeof(LoRaPacket) + 2)) {
             LoRaPacket packet;
@@ -192,6 +225,11 @@ void loop() {
             // เช็คเฉพาะ receiverID เพราะ field นี้ถูก Repeater เขียนใหม่ตอน forward เท่านั้น
             if (packet.messageType == MSG_TYPE_POLL_REQ && packet.receiverID == 20) {
                 Serial.println("Received POLL_REQ for Node 20 (SPD). Reading status...");
+                if (packet.battery >= 0) {
+                    clockSecondOfDay = packet.battery;
+                    clockSetMillis = millis();
+                    updatePumpRelay();
+                }
                 bool failed = readSPDStatus();
                 uint8_t status = failed ? 1 : 0;
                 delay(50);

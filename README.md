@@ -111,7 +111,7 @@ graph TD
 | **6** | **TaiFa (ท้ายฝาย)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **7** | **KhonPD (ขอนผาดำ)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **8** | **SuanMM (สวน ม.ม.)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **20** | **NongPog (หนองป๊อก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection |
+| **20** | **NongPog (หนองป๊อก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection + ควบคุมรีเลย์ปั๊มน้ำตามตารางเวลา |
 | **101** | **Repeater** | - | ไฟหลวง (AC Continuous) | - | ทวนสัญญาณ 2 ทิศทาง (Downlink/Uplink) |
 | **100** | **Master Panel** | 4x Relays + OLED + WiFi | ไฟหลวง (AC Continuous) | - | ศูนย์ควบคุม, แสดงผล, LINE & MQTT Gateway |
 
@@ -153,6 +153,21 @@ graph TD
 
 ### 4. SPD Node (Node 20: NongPog)
 * **SPD Status Pin:** GPIO `4` (Input Pull-up, รองรับคอนฟิกแบบ Fail-Safe NC/NO ด้วย `SPD_IS_NC`)
+* **Pump Relay (ปั๊มน้ำหนองพอก):** GPIO `5` (Active LOW, ค่าตั้งใน `PUMP_RELAY_PIN` / `PUMP_RELAY_ON_LEVEL`)
+  * ปั๊มหนองพอกมี 2 ระบบ: ใช้ไฟ DC จาก Solar Cell หรือไฟ AC 220V โดยสลับด้วยสวิตช์แสงแดด
+  * รีเลย์ต่อ**ขนาน**กับสวิตช์แสงแดดเดิม เพื่อให้ระบบเดิมทำงานต่อได้หาก Node 20 มีปัญหา
+
+#### ตารางเวลาควบคุมรีเลย์ปั๊มน้ำ (Pump Schedule)
+| ช่วงเวลา (ทุกวัน) | รีเลย์ปั๊ม | ผู้ควบคุมปั๊ม |
+| :--- | :---: | :--- |
+| 05:00 - 09:30 | ON | รีเลย์จาก Node 20 (แดดอ่อน ปั๊มทำงานไม่เต็มที่ จึงบังคับเปิด) |
+| 09:30 - 15:00 | OFF | สวิตช์แสงแดดเดิม |
+| 15:00 - 18:00 | ON | รีเลย์จาก Node 20 (แดดอ่อนช่วงบ่าย) |
+| 18:00 - 05:00 | OFF | สวิตช์แสงแดดเดิม |
+
+* **แหล่งเวลา:** Master (Node 100) ส่งเวลาปัจจุบัน (วินาทีนับจากเที่ยงคืน ตามเวลาไทย) มากับ `POLL_REQ` ในฟิลด์ `battery` ทุกครั้งที่ Poll Node 20 (ทุก 3 นาที) เมื่อ Master sync NTP แล้วเท่านั้น
+* Node 20 เก็บเวลาไว้และนับต่อเองด้วย `millis()` ระหว่างรอบ Poll ตรวจสอบเวลาทุก ~1 วินาที
+* **Fail-safe:** ก่อนได้รับเวลาจาก Master (เช่น หลังบูตหรือ Master ยังไม่ sync NTP) รีเลย์จะ **OFF** ปั๊มจะทำงานตามสวิตช์แสงแดดเดิมเท่านั้น
 
 ### 5. Master Node (Node 100)
 * **Relay Outputs (Active Low):**
