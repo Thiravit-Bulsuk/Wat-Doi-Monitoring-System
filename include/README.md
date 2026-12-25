@@ -41,9 +41,9 @@ graph TD
         N2["Node 2/3: PhraNon & Plastic"]
         N4["Node 4: ThamYai (ถ้ำใหญ่ - Solar/Batt)"]
         N5["Node 5: RongPui (โรงปุ๋ย - Solar/Batt)"]
-        N6["Node 6: TaiFa (ท้ายฝาย)"]
-        N7["Node 7: KhonPD (ขอนผาดำ)"]
-        N8["Node 8: SuanMM (สวน ม.ม.)"]
+        N6["Node 6: TaiFa (ใต้ฟ้า)"]
+        N7["Node 7: KhonPD (โคนประดู่)"]
+        N8["Node 8: SuanMM (สวนมะม่วง)"]
         N20["Node 20: NongPog (SPD กันฟ้าผ่า)"]
     end
 
@@ -92,9 +92,9 @@ graph TD
 | **3** | **Plastic (พลาสติก)** | JSN-SR04T #2 | ไฟหลวง (AC Continuous) | - | (แชร์บอร์ดกับ Node 2) |
 | **4** | **ThamYai (ถ้ำใหญ่)** | JSN-SR04T + ADC Batt | Solar Panel + Battery | Relay 3 (Pin 5) | ตรวจวัดระดับน้ำ + แรงดันแบตเตอรี่ |
 | **5** | **RongPui (โรงปุ๋ย)** | JSN-SR04T + ADC Batt | Solar Panel + Battery | Relay 4 (Pin 4) | ตรวจวัดระดับน้ำ + แรงดันแบตเตอรี่ |
-| **6** | **TaiFa (ท้ายฝาย)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **7** | **KhonPD (ขอนผาดำ)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **8** | **SuanMM (สวน ม.ม.)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
+| **6** | **TaiFa (ใต้ฟ้า)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
+| **7** | **KhonPD (โคนประดู่)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
+| **8** | **SuanMM (สวนมะม่วง)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
 | **20** | **NongPog (หนองพอก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection |
 | **101** | **Repeater** | - | ไฟหลวง (AC Continuous) | - | ทวนสัญญาณ 2 ทิศทาง (Downlink/Uplink) |
 | **100** | **Master Panel** | 4x Relays + OLED + WiFi | ไฟหลวง (AC Continuous) | - | ศูนย์ควบคุม, แสดงผล, LINE & MQTT Gateway |
@@ -192,9 +192,9 @@ pio run -e repeater_node_101 -t upload
 | `Plastic` | ระดับน้ำแท็งก์พลาสติก | `0` - `100` (%) |
 | `ThamYai` | ระดับน้ำแท็งก์ถ้ำใหญ่ | `0` - `100` (%) |
 | `RongPui` | ระดับน้ำแท็งก์โรงปุ๋ย | `0` - `100` (%) |
-| `TaiFa` | ระดับน้ำแท็งก์ท้ายฝาย | `0` - `100` (%) |
-| `KhonPD` | ระดับน้ำแท็งก์ขอนผาดำ | `0` - `100` (%) |
-| `SuanMM` | ระดับน้ำแท็งก์สวน ม.ม. | `0` - `100` (%) |
+| `TaiFa` | ระดับน้ำแท็งก์ใต้ฟ้า | `0` - `100` (%) |
+| `KhonPD` | ระดับน้ำแท็งก์โคนประดู่ | `0` - `100` (%) |
+| `SuanMM` | ระดับน้ำแท็งก์สวนมะม่วง | `0` - `100` (%) |
 | `NongPog` | สถานะกันฟ้าผ่า (SPD) | `0` = ปกติ, `1` = เสีย/ชำรุด |
 | `ThamYai/battery` | แรงดันแบตเตอรี่ถ้ำใหญ่ | `0.00` - `4.20` (V) |
 | `RongPui/battery` | แรงดันแบตเตอรี่โรงปุ๋ย | `0.00` - `4.20` (V) |
