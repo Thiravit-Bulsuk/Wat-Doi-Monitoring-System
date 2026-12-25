@@ -52,9 +52,9 @@ graph TD
         N2["Node 2/3: PhraNon & Plastic"]
         N4["Node 4: ThamYai (ถ้ำใหญ่ - Solar/Batt)"]
         N5["Node 5: RongPui (โรงปุ๋ย - Solar/Batt)"]
-        N6["Node 6: TaiFa (ท้ายฝาย)"]
-        N7["Node 7: KhonPD (ขอนผาดำ)"]
-        N8["Node 8: SuanMM (สวน ม.ม.)"]
+        N6["Node 6: TaiFa (ใต้ฟ้า)"]
+        N7["Node 7: KhonPD (โคนประดู่)"]
+        N8["Node 8: SuanMM (สวนมะม่วง)"]
         N20["Node 20: NongPog (SPD กันฟ้าผ่า)"]
     end
 
@@ -108,10 +108,10 @@ graph TD
 | **3** | **Plastic (พลาสติก)** | JSN-SR04T #2 | ไฟหลวง (AC Continuous) | - | (แชร์บอร์ดกับ Node 2) |
 | **4** | **ThamYai (ถ้ำใหญ่)** | JSN-SR04T + ADC Batt | Solar Panel + Battery | Relay 3 (Pin 5) | ตรวจวัดระดับน้ำ + แรงดันแบตเตอรี่ |
 | **5** | **RongPui (โรงปุ๋ย)** | JSN-SR04T + ADC Batt | Solar Panel + Battery | Relay 4 (Pin 4) | ตรวจวัดระดับน้ำ + แรงดันแบตเตอรี่ |
-| **6** | **TaiFa (ท้ายฝาย)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **7** | **KhonPD (ขอนผาดำ)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **8** | **SuanMM (สวน ม.ม.)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
-| **20** | **NongPog (หนองป๊อก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection |
+| **6** | **TaiFa (ใต้ฟ้า)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
+| **7** | **KhonPD (โคนประดู่)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
+| **8** | **SuanMM (สวนมะม่วง)** | JSN-SR04T | ไฟหลวง (AC Continuous) | - | เฝ้าระวังน้ำหมดแท็งก์นานผิดปกติ |
+| **20** | **NongPog (หนองพอก)** | Dry Contact (SPD) | ไฟหลวง (AC Continuous) | - | ตรวจสอบสถานะ Surge Protection + ควบคุมรีเลย์ปั๊มน้ำตามตารางเวลา |
 | **101** | **Repeater** | - | ไฟหลวง (AC Continuous) | - | ทวนสัญญาณ 2 ทิศทาง (Downlink/Uplink) |
 | **100** | **Master Panel** | 4x Relays + OLED + WiFi | ไฟหลวง (AC Continuous) | - | ศูนย์ควบคุม, แสดงผล, LINE & MQTT Gateway |
 
@@ -153,6 +153,21 @@ graph TD
 
 ### 4. SPD Node (Node 20: NongPog)
 * **SPD Status Pin:** GPIO `4` (Input Pull-up, รองรับคอนฟิกแบบ Fail-Safe NC/NO ด้วย `SPD_IS_NC`)
+* **Pump Relay (ปั๊มน้ำหนองพอก):** GPIO `5` (Active LOW, ค่าตั้งใน `PUMP_RELAY_PIN` / `PUMP_RELAY_ON_LEVEL`)
+  * ปั๊มหนองพอกมี 2 ระบบ: ใช้ไฟ DC จาก Solar Cell หรือไฟ AC 220V โดยสลับด้วยสวิตช์แสงแดด
+  * รีเลย์ต่อ**ขนาน**กับสวิตช์แสงแดดเดิม เพื่อให้ระบบเดิมทำงานต่อได้หาก Node 20 มีปัญหา
+
+#### ตารางเวลาควบคุมรีเลย์ปั๊มน้ำ (Pump Schedule)
+| ช่วงเวลา (ทุกวัน) | รีเลย์ปั๊ม | ผู้ควบคุมปั๊ม |
+| :--- | :---: | :--- |
+| 05:00 - 09:30 | ON | รีเลย์จาก Node 20 (แดดอ่อน ปั๊มทำงานไม่เต็มที่ จึงบังคับเปิด) |
+| 09:30 - 15:00 | OFF | สวิตช์แสงแดดเดิม |
+| 15:00 - 18:00 | ON | รีเลย์จาก Node 20 (แดดอ่อนช่วงบ่าย) |
+| 18:00 - 05:00 | OFF | สวิตช์แสงแดดเดิม |
+
+* **แหล่งเวลา:** Master (Node 100) ส่งเวลาปัจจุบัน (วินาทีนับจากเที่ยงคืน ตามเวลาไทย) มากับ `POLL_REQ` ในฟิลด์ `auxValue` ทุกครั้งที่ Poll Node 20 (ทุก 3 นาที) เมื่อ Master sync NTP แล้วเท่านั้น
+* Node 20 เก็บเวลาไว้และนับต่อเองด้วย `millis()` ระหว่างรอบ Poll ตรวจสอบเวลาทุก ~1 วินาที
+* **Fail-safe:** ก่อนได้รับเวลาจาก Master (เช่น หลังบูตหรือ Master ยังไม่ sync NTP) รีเลย์จะ **OFF** ปั๊มจะทำงานตามสวิตช์แสงแดดเดิมเท่านั้น
 
 ### 5. Master Node (Node 100)
 * **Relay Outputs (Active Low):**
@@ -195,10 +210,10 @@ graph TD
 | `node_2_3_phranon_plastic` | `Node_02_03_PhraNon_Plastic.cpp` | Data Node 2 & 3 (บอร์ดเดียว 2 แท็งก์) |
 | `node_4_thamyai` | `Node_04_ThamYai.cpp` | Data Node 4 (ถ้ำใหญ่, Solar + แบตเตอรี่) |
 | `node_5_rongpui` | `Node_05_RongPui.cpp` | Data Node 5 (โรงปุ๋ย, Solar + แบตเตอรี่) |
-| `node_6_taifa` | `Node_06_TaiFa.cpp` | Data Node 6 (ท้ายฝาย) |
-| `node_7_khonpd` | `Node_07_KhonPD.cpp` | Data Node 7 (ขอนผาดำ) |
-| `node_8_suanmm` | `Node_08_SuanMM.cpp` | Data Node 8 (สวน ม.ม.) |
-| `node_20_nongpog` | `Node_20_SPD_NongPog.cpp` | SPD Node 20 (หนองป๊อก) |
+| `node_6_taifa` | `Node_06_TaiFa.cpp` | Data Node 6 (ใต้ฟ้า) |
+| `node_7_khonpd` | `Node_07_KhonPD.cpp` | Data Node 7 (โคนประดู่) |
+| `node_8_suanmm` | `Node_08_SuanMM.cpp` | Data Node 8 (สวนมะม่วง) |
+| `node_20_nongpog` | `Node_20_SPD_NongPog.cpp` | SPD Node 20 (หนองพอก) |
 | `repeater_node_101` | `Node_101_Repeater.cpp` | Repeater 101 |
 | `master_node_100` | `Node_100_Master_MainPannel.cpp` | Master Panel 100 |
 | `node_test_jd_nosensor` | `Node_Test_JD_NoSensor.cpp` | ทดสอบ Node 1 โดยไม่มีเซ็นเซอร์ (extends `node_1_jd`) |
@@ -249,9 +264,9 @@ pio run -e repeater_node_101 -t upload
 | `Plastic` | ระดับน้ำแท็งก์พลาสติก | `0` - `100` (%) |
 | `ThamYai` | ระดับน้ำแท็งก์ถ้ำใหญ่ | `0` - `100` (%) |
 | `RongPui` | ระดับน้ำแท็งก์โรงปุ๋ย | `0` - `100` (%) |
-| `TaiFa` | ระดับน้ำแท็งก์ท้ายฝาย | `0` - `100` (%) |
-| `KhonPD` | ระดับน้ำแท็งก์ขอนผาดำ | `0` - `100` (%) |
-| `SuanMM` | ระดับน้ำแท็งก์สวน ม.ม. | `0` - `100` (%) |
+| `TaiFa` | ระดับน้ำแท็งก์ใต้ฟ้า | `0` - `100` (%) |
+| `KhonPD` | ระดับน้ำแท็งก์โคนประดู่ | `0` - `100` (%) |
+| `SuanMM` | ระดับน้ำแท็งก์สวนมะม่วง | `0` - `100` (%) |
 | `NongPog` | สถานะกันฟ้าผ่า (SPD) | `0` = ปกติ, `1` = เสีย/ชำรุด |
 | `ThamYai/battery` | แรงดันแบตเตอรี่ถ้ำใหญ่ | `0.00` - `4.20` (V) |
 | `RongPui/battery` | แรงดันแบตเตอรี่โรงปุ๋ย | `0.00` - `4.20` (V) |

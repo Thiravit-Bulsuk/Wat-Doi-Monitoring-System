@@ -23,7 +23,7 @@
 #define CHARGE_ON_LEVEL HIGH
 #define CHARGE_OFF_LEVEL LOW
 
-// Battery is not measured on this board, so the packet's battery field stays 0.
+// The packet's auxValue field stays 0 on data packets (it only carries the clock in POLL_REQ).
 
 // Define Tank Constants (Calibration)
 const int TANK_FULL_CM = 82;
@@ -492,7 +492,7 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID,
   packet.senderID = tankID;
   packet.sourceNodeID = tankID;
   packet.value = percentage;
-  packet.battery = 0; // ไม่ได้วัดแบตเตอรี่บนบอร์ดนี้แล้ว
+  packet.auxValue = 0;
 
   uint8_t txBuffer[sizeof(LoRaPacket)];
   memcpy(txBuffer, &packet, sizeof(LoRaPacket));
@@ -578,8 +578,8 @@ void loop() {
       // เช็คเฉพาะ receiverID เพราะ field นี้ถูก Repeater เขียนใหม่ตอน forward เท่านั้น
       if (packet.messageType == MSG_TYPE_POLL_REQ && packet.receiverID == 5) {
         Serial.println("Received POLL_REQ for Node 5 (RongPui). Measuring...");
-        if (packet.battery >= 0) {
-          clockSecondOfDay = packet.battery;
+        if (packet.auxValue >= 0) {
+          clockSecondOfDay = packet.auxValue;
           clockSetMillis = millis();
         }
         uint8_t pct = measureAndCalculatePercentage();

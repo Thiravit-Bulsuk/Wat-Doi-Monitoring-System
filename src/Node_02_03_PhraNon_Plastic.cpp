@@ -168,7 +168,7 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID, uint
     packet.senderID = 2; // Node ID หลักคือ 2
     packet.sourceNodeID = tankID; // แต่ sourceNodeID เปลี่ยนตามแทงก์ (2 หรือ 3)
     packet.value = percentage;
-    packet.battery = 0.0;
+    packet.auxValue = 0.0;
 
     uint8_t txBuffer[sizeof(LoRaPacket)];
     memcpy(txBuffer, &packet, sizeof(LoRaPacket));

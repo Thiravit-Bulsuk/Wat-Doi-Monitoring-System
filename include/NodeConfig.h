@@ -31,7 +31,7 @@ struct __attribute__((packed)) LoRaPacket {
     uint8_t senderID;     // ID ผู้ส่ง (Repeater, Master หรือ Node)
     uint8_t sourceNodeID; // ID ของ Node ต้นทาง (หรือ ID เป้าหมายกรณี POLL_REQ)
     uint8_t value;        // ค่าที่วัดได้ (%) หรือสถานะ SPD
-    float battery;        // แรงดันแบตเตอรี่ (V)
+    float auxValue;       // ค่าเสริมตามประเภทแพ็กเก็ต: 0 (ข้อมูลทั่วไป), เวลาวินาทีจากเที่ยงคืน หรือ -1 ใน POLL_REQ, RSSI (dBm) ใน LINK_QUALITY
 };
 
 // โครงสร้างข้อมูลสำหรับแต่ละ Node

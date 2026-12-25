@@ -49,7 +49,7 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID, uint
     packet.senderID = tankID;    // For Data Node, senderID and sourceNodeID are the same
     packet.sourceNodeID = tankID;
     packet.value = percentage;
-    packet.battery = 0.0;        // No battery sensor on this test board, send 0.0V
+    packet.auxValue = 0.0;
 
     Serial.print("Sending Data: TankID="); Serial.print(tankID); Serial.print(", %="); Serial.println(percentage);
     

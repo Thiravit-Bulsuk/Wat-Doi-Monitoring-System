@@ -145,7 +145,7 @@ void onReceive(uint8_t MasterNode, uint8_t ThisNode) {
             logLastPacket = "Type " + String(packet.messageType) + " | N" + String(packet.senderID) + " -> N" + String(packet.receiverID);
 
             Serial.printf("Repeater RX: Type=%d, Sender=%d, Recv=%d, Target/Source=%d, Val=%d, Bat=%.2fV\n",
-                          packet.messageType, packet.senderID, packet.receiverID, packet.sourceNodeID, packet.value, packet.battery);
+                          packet.messageType, packet.senderID, packet.receiverID, packet.sourceNodeID, packet.value, packet.auxValue);
 
             bool shouldForward = false;
             bool isNodeUplink = false;
@@ -179,7 +179,7 @@ void onReceive(uint8_t MasterNode, uint8_t ThisNode) {
                     linkQualityPacket.senderID = ThisNode;
                     linkQualityPacket.sourceNodeID = packet.sourceNodeID;
                     linkQualityPacket.value = (uint8_t)(snr + 128);
-                    linkQualityPacket.battery = (float)rssi;
+                    linkQualityPacket.auxValue = (float)rssi;
 
                     uint8_t txQualityBuffer[sizeof(LoRaPacket)];
                     memcpy(txQualityBuffer, &linkQualityPacket, sizeof(LoRaPacket));
