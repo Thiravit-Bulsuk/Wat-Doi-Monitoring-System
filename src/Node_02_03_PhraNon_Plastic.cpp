@@ -69,6 +69,11 @@ void VextOFF() {
 
 // Anti-spike filter state per tank (kept across software restarts)
 RTC_DATA_ATTR WaterFilter tank2Filter = {(float)TANK2_FULL_CM, false, 0, {0}, 0, 0, 100};
+// Sensor cannot read reliably beyond ~3.5 m. If the level is falling and the reading has been
+// missing for TANK2_ERROR_CONFIRM_COUNT cycles in a row, the tank is reported empty (0%).
+const int TANK2_FAIL_DISTANCE_CM = 350;
+const int TANK2_ERROR_CONFIRM_COUNT = 3;
+RTC_DATA_ATTR int tank2ReadErrors = 0;
 RTC_DATA_ATTR WaterFilter tank3Filter = {(float)TANK3_FULL_CM, false, 0, {0}, 0, 0, 100};
 
 // Function to initialize LoRa module
@@ -185,6 +190,7 @@ uint8_t measureTank2() {
     for (int i = 0; i < 3; i++) readings[i] = readDistance(TRIGGER_PIN_1, ECHO_PIN_1);
     VextOFF();
     float distance1 = agreedDistance(readings, 3);
+    if (distance1 >= 0) tank2ReadErrors = 0;
 
     // ป้องกันกรณีถังเต็ม/ใกล้เต็ม ถูกอ่านผิดพลาดหรือค้างจากค่าก่อนหน้า
     // ถ้าระยะน้อยกว่า 23 cm => ระดับน้ำเกิน Full calibration จริง ๆ (ล้น/เต็มมาก)
@@ -212,9 +218,19 @@ uint8_t measureTank2() {
             tank2Filter.lastPercentage = 100;
             return 100;
         }
+        tank2ReadErrors++;
+        tank2Filter.refillCount = 0;
+        if (tank2ReadErrors >= TANK2_ERROR_CONFIRM_COUNT &&
+            tank2Filter.lastValidDistance >= TANK2_FAIL_DISTANCE_CM - 20) {
+            Serial.println("Level falling and sensor unreadable. Reporting 0%.");
+            tank2Filter.isTankEmpty = true;
+            tank2Filter.lastPercentage = 0;
+            return 0;
+        }
+        return tank2Filter.lastPercentage;
     }
 
-    return applyWaterFilter(tank2Filter, distance1, TANK2_FULL_CM, TANK2_EMPTY_CM, 40.0f);
+    return applyWaterFilter(tank2Filter, distance1, TANK2_FULL_CM, TANK2_EMPTY_CM);
 }
 
 // Function to measure and compute percentage for Tank 3 (Plastic)
