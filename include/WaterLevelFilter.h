@@ -81,13 +81,15 @@ inline float agreedDistance(const float readings[], int count) {
   return -1.0;
 }
 
-// distance < 0 means the measurement failed. Otherwise distance is a confirmed reading.
-inline uint8_t applyWaterFilter(WaterFilter &f, float distance, int fullCm, int emptyCm) {
+// distance < 0 means the measurement failed. errorMarginCm: if the last valid level was
+// within this distance of the empty mark, a failed reading is reported as empty (0%).
+inline uint8_t applyWaterFilter(WaterFilter &f, float distance, int fullCm, int emptyCm,
+                                float errorMarginCm = 20.0f) {
   uint8_t percentage = 0;
 
   if (distance < 0) {
     Serial.println("Result: Error (-1)");
-    if (f.lastValidDistance > (emptyCm - 20)) {
+    if (f.lastValidDistance > (emptyCm - errorMarginCm)) {
       f.isTankEmpty = true;
       percentage = 0;
     } else {

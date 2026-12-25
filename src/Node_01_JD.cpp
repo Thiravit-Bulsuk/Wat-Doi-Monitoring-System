@@ -227,7 +227,7 @@ uint8_t measureAndCalculatePercentage() {
     float readings[3];
     for (int i = 0; i < 3; i++) readings[i] = readDistance();
     VextOFF();
-    return applyWaterFilter(tankFilter, agreedDistance(readings, 3), TANK_FULL_CM, TANK_EMPTY_CM);
+    return applyWaterFilter(tankFilter, agreedDistance(readings, 3), TANK_FULL_CM, TANK_EMPTY_CM, 40.0f);
 }
 
 // Function to send data

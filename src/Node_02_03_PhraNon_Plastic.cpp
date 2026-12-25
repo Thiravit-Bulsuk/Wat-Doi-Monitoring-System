@@ -188,14 +188,15 @@ uint8_t measureTank2() {
 
     // ป้องกันกรณีถังเต็ม/ใกล้เต็ม ถูกอ่านผิดพลาดหรือค้างจากค่าก่อนหน้า
     // ถ้าระยะน้อยกว่า 23 cm => ระดับน้ำเกิน Full calibration จริง ๆ (ล้น/เต็มมาก)
-    if (distance1 <= TANK2_OVERFLOW_WARNING_CM) {
+    // distance1 < 0 คือ error ต้องไม่ถูกนับเป็น overflow
+    if (distance1 >= 0 && distance1 <= TANK2_OVERFLOW_WARNING_CM) {
         Serial.println("Tank 2 overflow/full warning: forcing 100%.");
         waterReset(tank2Filter, TANK2_FULL_CM);
         tank2Filter.lastPercentage = 100;
         return 100;
     }
 
-    if (distance1 <= (TANK2_FULL_CM + TANK2_FULL_HYSTERESIS_CM)) {
+    if (distance1 >= 0 && distance1 <= (TANK2_FULL_CM + TANK2_FULL_HYSTERESIS_CM)) {
         Serial.println("Tank 2 near/full: forcing 100%.");
         waterReset(tank2Filter, distance1);
         tank2Filter.lastPercentage = 100;
@@ -208,20 +209,12 @@ uint8_t measureTank2() {
             Serial.println("Previous Tank 2 value was full/near-full. Forcing 100%.");
             tank2Filter.isTankEmpty = false;
             tank2Filter.refillCount = 0;
+            tank2Filter.lastPercentage = 100;
             return 100;
         }
-        tank2Filter.refillCount = 0;
-        if (tank2Filter.lastValidDistance > (TANK2_EMPTY_CM - 40)) {
-            tank2Filter.isTankEmpty = true;
-            return 0;
-        } else if (tank2Filter.lastValidDistance < (TANK2_FULL_CM + 5)) {
-            Serial.println("Likely Blind Spot for Tank 2. Sending 100%.");
-            return 100;
-        }
-        return 0;
     }
 
-    return applyWaterFilter(tank2Filter, distance1, TANK2_FULL_CM, TANK2_EMPTY_CM);
+    return applyWaterFilter(tank2Filter, distance1, TANK2_FULL_CM, TANK2_EMPTY_CM, 40.0f);
 }
 
 // Function to measure and compute percentage for Tank 3 (Plastic)
