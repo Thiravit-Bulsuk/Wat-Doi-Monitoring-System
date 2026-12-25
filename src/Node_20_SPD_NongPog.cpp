@@ -144,7 +144,7 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t NodeID, uint
     packet.senderID = NodeID;
     packet.sourceNodeID = NodeID;
     packet.value = status; // ส่งค่าสถานะ (0 = ปกติ, 1 = เสีย)
-    packet.battery = 0.0;
+    packet.auxValue = 0.0;
 
     uint8_t txBuffer[sizeof(LoRaPacket)];
     memcpy(txBuffer, &packet, sizeof(LoRaPacket));
@@ -225,8 +225,8 @@ void loop() {
             // เช็คเฉพาะ receiverID เพราะ field นี้ถูก Repeater เขียนใหม่ตอน forward เท่านั้น
             if (packet.messageType == MSG_TYPE_POLL_REQ && packet.receiverID == 20) {
                 Serial.println("Received POLL_REQ for Node 20 (SPD). Reading status...");
-                if (packet.battery >= 0) {
-                    clockSecondOfDay = packet.battery;
+                if (packet.auxValue >= 0) {
+                    clockSecondOfDay = packet.auxValue;
                     clockSetMillis = millis();
                     updatePumpRelay();
                 }
