@@ -220,6 +220,7 @@ graph TD
 | `node_test_thamyai_sender` | `Node_Test_ThamYai_LoRa_Sender.cpp` | ทดสอบส่ง LoRa จาก Node 4 |
 | `node_test_repeater_receiver` | `Node_Test_Repeater_Receiver.cpp` | ทดสอบรับ LoRa ที่ Repeater |
 | `master_test_relay_led` | `Node_Test_Master_RelayLED.cpp` | ทดสอบ Relay และ LED บน Master |
+| `node_test_nongpog_pump_relay` | `Node_Test_NongPog_Pump_Relay.cpp` | ทดสอบรีเลย์ปั๊มหนองพอก (GPIO 5) สลับ ON/OFF ทุก 3 วินาที แสดงสถานะบนจอ (extends `node_20_nongpog`) |
 | `node_test_vext_out_pin` | `Node_Test_Vext_Out_Pin.cpp` | ทดสอบขา Vext |
 | `node_test_battery_button` | `Node_Test_Battery_Button.cpp` | ทดสอบแบตเตอรี่และปุ่ม |
 | `Hardware_Test_Pin47` | `Hardware_Test_Pin47.cpp` | ทดสอบขา GPIO 47 |
