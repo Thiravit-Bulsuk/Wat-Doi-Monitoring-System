@@ -12,7 +12,7 @@ const int WATER_REFILL_THRESHOLD = 3;  // readings needed before a refill is tru
 const int WATER_HISTORY_SIZE = 5;      // accepted readings kept for trend and mean
 const float WATER_AGREE_CM = 5.0;      // readings within this distance agree
 const float WATER_JUMP_CM = 10.0;      // a reading further than this from the trend is rejected
-const int WATER_MAX_REJECTS = 6;       // this many rejects in a row = the level really changed
+const int WATER_MAX_REJECTS = 2;       // this many rejects in a row = the level really changed
 
 // State of one tank. Declare it as RTC_DATA_ATTR so it survives a software restart.
 struct WaterFilter {
