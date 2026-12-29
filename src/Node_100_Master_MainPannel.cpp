@@ -559,11 +559,11 @@ bool pollSingleNode(int nodeIdx) {
     pollPacket.senderID = 100;    // จาก Master
     pollPacket.sourceNodeID = targetID; // ระบุ Node ปลายทางที่ต้องการให้อ่านค่า
     pollPacket.value = 0;
-    // battery field ใน POLL_REQ ใช้ส่งเวลาปัจจุบัน (วินาทีนับจากเที่ยงคืนตามเวลาไทย, -1 = ยังไม่ sync NTP)
+    // auxValue ใน POLL_REQ ใช้ส่งเวลาปัจจุบัน (วินาทีนับจากเที่ยงคืนตามเวลาไทย, -1 = ยังไม่ sync NTP)
     time_t nowTime = time(nullptr);
     struct tm localTm;
     localtime_r(&nowTime, &localTm);
-    pollPacket.battery = nowTime > 1700000000 ? (float)(localTm.tm_hour * 3600 + localTm.tm_min * 60 + localTm.tm_sec) : -1.0f;
+    pollPacket.auxValue = nowTime > 1700000000 ? (float)(localTm.tm_hour * 3600 + localTm.tm_min * 60 + localTm.tm_sec) : -1.0f;
 
     uint8_t txBuffer[sizeof(LoRaPacket)];
     memcpy(txBuffer, &pollPacket, sizeof(LoRaPacket));
@@ -624,7 +624,7 @@ bool pollSingleNode(int nodeIdx) {
                 if (rxPacket.messageType == MSG_TYPE_LINK_QUALITY &&
                     rxPacket.receiverID == 100 && rxPacket.senderID == 101 &&
                     rxPacket.sourceNodeID == targetID) {
-                    int16_t measuredRssi = (int16_t)rxPacket.battery;
+                    int16_t measuredRssi = (int16_t)rxPacket.auxValue;
                     int8_t measuredSnr = (int8_t)rxPacket.value - 128;
                     nodeToRepeaterRssi[nodeIdx] = measuredRssi;
                     nodeToRepeaterSnr[nodeIdx] = measuredSnr;

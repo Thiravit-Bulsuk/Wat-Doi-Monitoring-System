@@ -139,7 +139,7 @@ void onReceive(uint8_t ThisNode) { // MasterNode parameter is not needed here
             if (packet.receiverID == ThisNode) {
                 Serial.print("Message from Node "); Serial.print(packet.sourceNodeID);
                 Serial.print(": "); Serial.println(packet.value);
-                Serial.print("Battery: "); Serial.println(packet.battery, 2);
+                Serial.print("AuxValue: "); Serial.println(packet.auxValue, 2);
                 logAction = "Received OK";
             } else {
                 Serial.println("Message does not meet criteria (ID mismatch), ignoring.");

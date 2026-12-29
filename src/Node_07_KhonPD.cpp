@@ -248,7 +248,7 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID, uint
     packet.senderID = tankID;    
     packet.sourceNodeID = tankID;
     packet.value = percentage;
-    packet.battery = 0.0;        
+    packet.auxValue = 0.0;        
 
     uint8_t txBuffer[sizeof(LoRaPacket)];
     memcpy(txBuffer, &packet, sizeof(LoRaPacket));
