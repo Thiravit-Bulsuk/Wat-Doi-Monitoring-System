@@ -105,6 +105,11 @@ QueueHandle_t displayWakeQueue = NULL;
 #define HISTORY_UPLOAD_INTERVAL_MS 60000
 #define HISTORY_LOG_BUFFER 30
 #define HISTORY_SAMPLE_BUFFER 20
+
+// Poll timeout configuration per node
+// Node 2 (PhraNon/Plastic) has 2 tanks, requiring longer measurement time
+#define POLL_TIMEOUT_MS_NODE2 12000UL  // 12 seconds for Node 2 (dual tank measurement)
+#define POLL_TIMEOUT_MS_DEFAULT 9000UL  // 9 seconds for other single-tank nodes
 struct HistoryLog {
     uint32_t time;
     char text[MQTT_MSG_MAX_LEN];
@@ -585,16 +590,20 @@ bool pollSingleNode(int nodeIdx) {
     // จึงต้องใช้ WAIT_RX พร้อม timeout จริงเป็นช่วงๆ (slice) แทน เพื่อให้ยังเช็ค mqttRequestData เพื่อยกเลิกได้ระหว่างรอ
     // slice ต้องยาวกว่า time-on-air ของแพ็กเก็ต (~1.2-1.5s ที่ SF12/BW125) ไม่งั้นการ re-arm ระหว่าง slice
     // จะไปตัดกลางคันขณะกำลังรับแพ็กเก็ตที่ยาวกว่า slice พอดี ทำให้พลาดคำตอบทุกครั้ง
+    
+    // Use different timeout for Node 2 (which has 2 tanks) vs other nodes
+    uint32_t pollTimeout = (targetID == 2) ? POLL_TIMEOUT_MS_NODE2 : POLL_TIMEOUT_MS_DEFAULT;
+    
     const uint32_t POLL_RX_SLICE_MS = 3000;
     unsigned long startTime = millis();
-    while (millis() - startTime < POLL_TIMEOUT_MS) {
+    while (millis() - startTime < pollTimeout) {
         if (mqttRequestData) {
             Serial.println("DEBUG: Poll wait aborted - a new manual poll request is pending.");
             return false;
         }
 
         unsigned long elapsed = millis() - startTime;
-        uint32_t remaining = POLL_TIMEOUT_MS - elapsed;
+        uint32_t remaining = pollTimeout - elapsed;
         uint32_t rxSlice = (remaining < POLL_RX_SLICE_MS) ? remaining : POLL_RX_SLICE_MS;
 
         int packetSize = LT.receiveSXBuffer(0, rxSlice, WAIT_RX); // บล็อกจริงจนกว่าจะได้แพ็กเก็ตหรือครบ rxSlice
