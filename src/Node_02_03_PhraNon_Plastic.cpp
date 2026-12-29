@@ -8,6 +8,7 @@
 #include <ProgramLT_Definitions.h>
 #include <esp_sleep.h>
 #include "NodeConfig.h"
+#include "WaterLevelFilter.h"
 
 // Define LoRa settings
 #define LORA_DEVICE DEVICE_SX1262
@@ -66,16 +67,14 @@ void VextOFF() {
   digitalWrite(Vext, HIGH); // Active LOW (HIGH = OFF)
 }
 
-// ตัวแปรสำหรับ Logic ใหม่ (Layer 2: Sanity Check) แยกตามถัง
-RTC_DATA_ATTR float lastValidDistance1 = 25.0; // Tank 2 (เริ่มที่น้ำเต็ม)
-RTC_DATA_ATTR bool isTankEmpty1 = false;
-RTC_DATA_ATTR int refillCount1 = 0;
-
-RTC_DATA_ATTR float lastValidDistance2 = 48.0; // Tank 8 (เริ่มที่น้ำเต็ม)
-RTC_DATA_ATTR bool isTankEmpty2 = false;
-RTC_DATA_ATTR int refillCount2 = 0;
-
-const int REFILL_THRESHOLD = 3;  // ต้องอ่านค่าได้กี่ครั้งถึงจะเชื่อว่าน้ำมาจริง
+// Anti-spike filter state per tank (kept across software restarts)
+RTC_DATA_ATTR WaterFilter tank2Filter = {(float)TANK2_FULL_CM, false, 0, {0}, 0, 0, 100};
+// Sensor cannot read reliably beyond ~3.5 m. If the level is falling and the reading has been
+// missing for TANK2_ERROR_CONFIRM_COUNT cycles in a row, the tank is reported empty (0%).
+const int TANK2_FAIL_DISTANCE_CM = 350;
+const int TANK2_ERROR_CONFIRM_COUNT = 3;
+RTC_DATA_ATTR int tank2ReadErrors = 0;
+RTC_DATA_ATTR WaterFilter tank3Filter = {(float)TANK3_FULL_CM, false, 0, {0}, 0, 0, 100};
 
 // Function to initialize LoRa module
 bool initLoRa() {
@@ -187,102 +186,71 @@ uint8_t sendData(uint8_t MessageType, uint8_t RepeaterNode, uint8_t tankID, uint
 // Function to measure and compute percentage for Tank 2 (PhraNon)
 uint8_t measureTank2() {
     VextON();
-    float distance1 = readDistance(TRIGGER_PIN_1, ECHO_PIN_1);
+    float readings[3];
+    for (int i = 0; i < 3; i++) readings[i] = readDistance(TRIGGER_PIN_1, ECHO_PIN_1);
     VextOFF();
-
-    uint8_t percentage1 = 0;
+    float distance1 = agreedDistance(readings, 3);
+    if (distance1 >= 0) tank2ReadErrors = 0;
 
     // ป้องกันกรณีถังเต็ม/ใกล้เต็ม ถูกอ่านผิดพลาดหรือค้างจากค่าก่อนหน้า
     // ถ้าระยะน้อยกว่า 23 cm => ระดับน้ำเกิน Full calibration จริง ๆ (ล้น/เต็มมาก)
-    if (distance1 <= TANK2_OVERFLOW_WARNING_CM) {
+    // distance1 < 0 คือ error ต้องไม่ถูกนับเป็น overflow
+    if (distance1 >= 0 && distance1 <= TANK2_OVERFLOW_WARNING_CM) {
         Serial.println("Tank 2 overflow/full warning: forcing 100%.");
-        lastValidDistance1 = TANK2_FULL_CM;
-        isTankEmpty1 = false;
-        refillCount1 = 0;
+        waterReset(tank2Filter, TANK2_FULL_CM);
+        tank2Filter.lastPercentage = 100;
         return 100;
     }
 
-    if (distance1 <= (TANK2_FULL_CM + TANK2_FULL_HYSTERESIS_CM)) {
+    if (distance1 >= 0 && distance1 <= (TANK2_FULL_CM + TANK2_FULL_HYSTERESIS_CM)) {
         Serial.println("Tank 2 near/full: forcing 100%.");
-        lastValidDistance1 = distance1;
-        isTankEmpty1 = false;
-        refillCount1 = 0;
+        waterReset(tank2Filter, distance1);
+        tank2Filter.lastPercentage = 100;
         return 100;
     }
 
     if (distance1 < 0) {
         Serial.println("Error reading distance from Sensor 1 (Tank 2).");
-        if (lastValidDistance1 <= (TANK2_FULL_CM + 8)) {
+        if (tank2Filter.lastValidDistance <= (TANK2_FULL_CM + 8)) {
             Serial.println("Previous Tank 2 value was full/near-full. Forcing 100%.");
-            isTankEmpty1 = false;
-            refillCount1 = 0;
+            tank2Filter.isTankEmpty = false;
+            tank2Filter.refillCount = 0;
+            tank2Filter.lastPercentage = 100;
             return 100;
         }
-        if (lastValidDistance1 > (TANK2_EMPTY_CM - 40)) { 
-            isTankEmpty1 = true;
-            percentage1 = 0;
-        } else if (lastValidDistance1 < (TANK2_FULL_CM + 5)) {
-            Serial.println("Likely Blind Spot for Tank 2. Sending 100%.");
-            percentage1 = 100;
+        tank2ReadErrors++;
+        tank2Filter.refillCount = 0;
+        if (tank2ReadErrors >= TANK2_ERROR_CONFIRM_COUNT &&
+            tank2Filter.lastValidDistance >= TANK2_FAIL_DISTANCE_CM - 20) {
+            Serial.println("Level falling and sensor unreadable. Reporting 0%.");
+            tank2Filter.isTankEmpty = true;
+            tank2Filter.lastPercentage = 0;
+            return 0;
         }
-        refillCount1 = 0;
-    } else {
-        if (isTankEmpty1) {
-            refillCount1++;
-            if (refillCount1 >= REFILL_THRESHOLD) {
-                isTankEmpty1 = false;
-                lastValidDistance1 = distance1;
-                long calc = map(lastValidDistance1, TANK2_FULL_CM, TANK2_EMPTY_CM, 100, 0);
-                percentage1 = (uint8_t)constrain(calc, 0, 100);
-                refillCount1 = 0;
-            } else {
-                percentage1 = 0;
-            }
-        } else {
-            lastValidDistance1 = distance1;
-            long calc = map(lastValidDistance1, TANK2_FULL_CM, TANK2_EMPTY_CM, 100, 0);
-            percentage1 = (uint8_t)constrain(calc, 0, 100);
-            refillCount1 = 0;
-        }
+        return tank2Filter.lastPercentage;
     }
-    return percentage1;
+
+    return applyWaterFilter(tank2Filter, distance1, TANK2_FULL_CM, TANK2_EMPTY_CM);
 }
 
 // Function to measure and compute percentage for Tank 3 (Plastic)
 uint8_t measureTank3() {
     VextON();
-    float distance2 = readDistance(TRIGGER_PIN_2, ECHO_PIN_2);
+    float readings[3];
+    for (int i = 0; i < 3; i++) readings[i] = readDistance(TRIGGER_PIN_2, ECHO_PIN_2);
     VextOFF();
-
-    uint8_t percentage2 = 0;
+    float distance2 = agreedDistance(readings, 3);
 
     if (distance2 < 0) {
         Serial.println("Error reading distance from Sensor 2 (Tank 3).");
-        if (lastValidDistance2 > (TANK3_EMPTY_CM - 10)) {
-            isTankEmpty2 = true;
-            percentage2 = 0;
+        if (tank3Filter.lastValidDistance > (TANK3_EMPTY_CM - 10)) {
+            tank3Filter.isTankEmpty = true;
         }
-        refillCount2 = 0;
-    } else {
-        if (isTankEmpty2) {
-            refillCount2++;
-            if (refillCount2 >= REFILL_THRESHOLD) {
-                isTankEmpty2 = false;
-                lastValidDistance2 = distance2;
-                long calc = map(lastValidDistance2, TANK3_FULL_CM, TANK3_EMPTY_CM, 100, 0);
-                percentage2 = (uint8_t)constrain(calc, 0, 100);
-                refillCount2 = 0;
-            } else {
-                percentage2 = 0;
-            }
-        } else {
-            lastValidDistance2 = distance2;
-            long calc = map(lastValidDistance2, TANK3_FULL_CM, TANK3_EMPTY_CM, 100, 0);
-            percentage2 = (uint8_t)constrain(calc, 0, 100);
-            refillCount2 = 0;
-        }
+        tank3Filter.refillCount = 0;
+        return 0;
     }
-    return percentage2;
+
+    return applyWaterFilter(tank3Filter, distance2, TANK3_FULL_CM, TANK3_EMPTY_CM);
 }
 
 // Function to display status on OLED when button is pressed
