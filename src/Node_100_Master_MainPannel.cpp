@@ -107,8 +107,8 @@ QueueHandle_t displayWakeQueue = NULL;
 #define HISTORY_SAMPLE_BUFFER 20
 
 // Poll timeout configuration per node
-// Node 2 (PhraNon/Plastic) has 2 tanks, requiring longer measurement time
-#define POLL_TIMEOUT_MS_NODE2 12000UL  // 12 seconds for Node 2 (dual tank measurement)
+// Nodes 2 (PhraNon) and 3 (Plastic) share one board that measures two tanks, with 3 readings each
+#define POLL_TIMEOUT_MS_NODE23 15000UL  // 15 seconds for Nodes 2 and 3 (dual tank measurement)
 #define POLL_TIMEOUT_MS_DEFAULT 9000UL  // 9 seconds for other single-tank nodes
 struct HistoryLog {
     uint32_t time;
@@ -591,8 +591,8 @@ bool pollSingleNode(int nodeIdx) {
     // slice ต้องยาวกว่า time-on-air ของแพ็กเก็ต (~1.2-1.5s ที่ SF12/BW125) ไม่งั้นการ re-arm ระหว่าง slice
     // จะไปตัดกลางคันขณะกำลังรับแพ็กเก็ตที่ยาวกว่า slice พอดี ทำให้พลาดคำตอบทุกครั้ง
     
-    // Use different timeout for Node 2 (which has 2 tanks) vs other nodes
-    uint32_t pollTimeout = (targetID == 2) ? POLL_TIMEOUT_MS_NODE2 : POLL_TIMEOUT_MS_DEFAULT;
+    // Nodes 2 and 3 share one board with two tanks, so they need the longer window
+    uint32_t pollTimeout = (targetID == 2 || targetID == 3) ? POLL_TIMEOUT_MS_NODE23 : POLL_TIMEOUT_MS_DEFAULT;
     
     const uint32_t POLL_RX_SLICE_MS = 3000;
     unsigned long startTime = millis();
